@@ -38,10 +38,30 @@ is no real run to compare with. Nothing here says how accurate the numbers are.
   non-positive and are charged 0. Their real cost is unknown, so 1219.536 ms is a slight
   underestimate by an unmeasured amount.
 
+## 24-layer model (added 2026-11-28, later the same day)
+
+Same conditions as above except: preset `0.8b`, the full 24 layers of Qwen3.5-0.8B (18 GDN + 6
+gated full attention) plus its 1 MTP layer; PP 3 with 8 decoder layers per stage
+(`--stage-layers 8,8,8`); commit `9541bc0` (records-only change after `285b919`, same code).
+Context length 8,192, MB 1, GA 8, DP 1. Base DBs chained from the 12-layer 2,1,2 run's `db/`,
+in the order 2,1,2 then 2,2,2 then uniform. Simulated only, no real reference.
+
+| Path | TP per stage | Simulated GPUs | Phantora step (ms) | Untimed compute keys |
+|---|---|---:|---:|---:|
+| uniform (`--tp 2`) | 2, 2, 2 | 6 | 1470.006 | 14 |
+| uneven (`--stage-tp 2,2,2`) | 2, 2, 2 | 6 | 1473.428 | 14 |
+| uneven (`--stage-tp 2,1,2`) | 2, 1, 2 | 5 | 1504.645 | 21 |
+
+- Same layout through the two paths: uneven is 3.422 ms (+0.23%) slower, about the same absolute
+  gap as at 12 layers (3.386 ms).
+- TP 2,1,2 versus 2,2,2 on the uneven path: +31.217 ms (+2.12%) with one GPU fewer.
+- The 2,1,2 run again has 21 untimed keys against 14 (count from the run log; the 7 extra were
+  not re-listed for this run and are assumed to be the same `ConvDType` class as at 12 layers).
+
 ## Not shown by these runs
 
 - Accuracy against real hardware (no machine with 5 GPUs was used).
-- DP > 1, other PP depths, the 24-layer preset, other context lengths.
+- DP > 1, other PP depths, other context lengths.
 - Whether the tied-embedding gradient sync and distributed optimizer compute the right values:
   Phantora carries no payloads. The CPU check in the mechanism doc covers groups and the
   schedule, not these.

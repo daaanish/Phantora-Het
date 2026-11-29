@@ -791,6 +791,10 @@ have been produced. Peak simulation memory remains unvalidated.
   uniform path TP 2×3 stages 1198.320 ms; uneven path TP 2,2,2 1201.706 ms (+0.28%); uneven
   TP 2,1,2 (5 GPUs) 1219.536 ms with 7 extra untimed `ConvDType` keys. Details and limits in
   `results/qwen35_uneven_tp/README.md`.
+- 2026-11-28: Uneven TP on the full `0.8b` 24 layers (18 GDN + 6 FA), MTP 1, flash, PP 3 split
+  8,8,8, DP 1, context 8,192 (gpu01, `9541bc0`, simulated only): uniform path 1470.006 ms;
+  uneven path TP 2,2,2 1473.428 ms (+0.23%); uneven TP 2,1,2 (5 GPUs) 1504.645 ms (+2.12% over
+  2,2,2). Rows added to `results/qwen35_uneven_tp/`.
 
 ## Sources
 
