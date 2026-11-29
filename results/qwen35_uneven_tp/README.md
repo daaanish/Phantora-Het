@@ -58,7 +58,23 @@ in the order 2,1,2 then 2,2,2 then uniform. Simulated only, no real reference.
 - The 2,1,2 run again has 21 untimed keys against 14 (count from the run log; the 7 extra were
   not re-listed for this run and are assumed to be the same `ConvDType` class as at 12 layers).
 
-## Real 2-GPU run of the uneven code path: 2x slower than the uniform path (2026-11-28, unexplained)
+## Real 2-GPU run of the uneven code path (2026-11-28): INVALID, GPUs were shared
+
+Correction, 2026-11-29: the real number in this section (5349.433 ms) was measured while another
+user's job was using the same two GPUs. It is not a measurement of the uneven path and must not
+be used. Evidence:
+
+- PyTorch's own peak memory is identical in the two runs (rank 0: 15,097.46 MiB, rank 1:
+  35,394.18 MiB). The "11 GB more per rank" below came from `mem.csv`, which records whole-GPU
+  usage (`nvidia-smi`), so the extra memory belonged to another process.
+- The last `mem.csv` sample of the run shows GPU 1 at 85,087 MiB, far above anything this
+  workload allocates; a vLLM job of another user was holding about 85 GB per GPU afterwards.
+- `run.sh` checks that the GPUs are idle only before the real stage starts.
+
+The serialized-P2P warning mentioned below is therefore not supported as a cause by this run.
+Whether the uneven path is slower on real hardware is still unknown until the clean rerun
+(`utp-l12-11-real2`, queued) finishes. The original text is kept below as written.
+
 
 The only uneven-path layout that fits gpu01's two GPUs has equal TPs: `--stage-tp 1,1`, PP 2.
 Preset `0.8b-l12` (12 layers, 9 GDN + 3 FA), MTP 1, flash, split 6,6, DP 1, context 8,192,
