@@ -5,8 +5,10 @@ Port of Zhuocong Li's `overlap_p2p_comm` support for the non-interleaved 1F1B sc
 Purdue-ISL/Megatron-Bridge's vendored Megatron-LM 0.19) onto the stock `megatron-core==0.16.0`
 wheel this repository runs. Written 2026-11-29.
 
-Status: schedule ported and checked on CPU. **Not yet run under Phantora or on real GPUs**, so
-there is no timing result and no validation yet.
+Status: schedule ported, checked on CPU, and run on gpu01 real and simulated on 2026-11-29
+(`results/qwen35_overlap_p2p/README.md`). It runs correctly on both, and Phantora overlaps the
+transfers with compute, but on gpu01's single host the effect (a few ms of a 2,750 ms step) is
+inside the real runs' noise, so the size of the simulated saving is not validated.
 
 ## What it changes
 
@@ -76,10 +78,10 @@ does not rule out an NCCL-only ordering deadlock.
 Read of `phantora/phantora/src/simulator.rs` (P2P matching, `schedule_p2p_flow`): a transfer
 starts when both sides have posted and each side's NCCL stream is free, and `.wait()` is a
 `cudaStreamWaitEvent`, the same mechanism as overlapped gradient reduction. No matching or timing
-change was made. Posting early and waiting late has never been run through the simulator.
+change was made. Posting early and waiting late first ran through the simulator on 2026-11-29
+(results above): transfers overlap compute as intended, with no unmatched or mismatched P2P.
 
-Two observability changes, **not compiled yet** (no Rust toolchain on the machine they were
-written on; the gpu01 build is the first compile):
+Two observability changes (compiled in the gpu01 build of `e2879a1`; 16 Rust tests pass):
 
 - `cuda_call/src/lib.rs`: `get_cuda_stream` / `get_nccl_comm` now cover `NcclSend` / `NcclRecv`.
   The visualizer unwrapped `get_cuda_stream()` for every communication event and would panic on a
@@ -93,5 +95,6 @@ and every send waits for its matching receive.
 
 ## Still to do
 
-gpu01, Qwen3.5-0.8B, MTP on, flash attention, TP 1 x DP 1 x PP 2, real and simulated, overlap on
-and off; then the overlap column in `results/qwen35_predictor_comparison`.
+- The predictor's number for configuration 1 of `results/qwen35_predictor_comparison` with
+  `overlap_p2p_comm: true` (Phantora's is recorded there).
+- A real reference where transfers are not negligible (multi-node); gpu01 cannot provide one.

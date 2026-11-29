@@ -1,0 +1,7 @@
+run,preset,decoder_layers,mtp_layers,context_length,micro_batch,microbatches_per_step,tp,dp,pp,stage_layers,p2p_path,overlap_p2p_comm,batch_p2p_comm,real_ms,real_iter2_ms,real_iter3_ms,real_iter4_ms,phantora_replay_ms,replay_vs_real_pct,commit
+20261129-131220-ovl-l12-batched-blocking-e2879a1a,0.8b-l12,12,1,8192,1,8,1,1,2,"6,6",uniform (--tp 1),false,true,2748.068,2744.338,2749.262,2750.604,2362.376,-14.03,e2879a1a
+20261129-131417-ovl-l12-batched-overlap-e2879a1a,0.8b-l12,12,1,8192,1,8,1,1,2,"6,6",uniform (--tp 1),true,false,2751.454,2748.463,2751.565,2754.333,2358.858,-14.27,e2879a1a
+20261129-131612-ovl-l12-unbatched-blocking-e2879a1a,0.8b-l12,12,1,8192,1,8,"1,1",1,2,"6,6","uneven-TP communicator (--stage-tp 1,1)",false,false,2754.957,2752.336,2754.270,2758.264,2365.734,-14.13,e2879a1a
+20261129-131807-ovl-l12-unbatched-overlap-e2879a1a,0.8b-l12,12,1,8192,1,8,"1,1",1,2,"6,6","uneven-TP communicator (--stage-tp 1,1)",true,false,2751.359,2748.496,2751.163,2754.417,2358.925,-14.26,e2879a1a
+20261129-132132-ovl-24-212-e2879a1a,0.8b,24,1,8192,1,8,"2,1,2",1,3,"8,8,8","uneven-TP communicator (--stage-tp 2,1,2)",false,false,,,,,1504.641,,e2879a1a
+20261129-132307-ovl-24-212-overlap-e2879a1a,0.8b,24,1,8192,1,8,"2,1,2",1,3,"8,8,8","uneven-TP communicator (--stage-tp 2,1,2)",true,false,,,,,1494.325,,e2879a1a

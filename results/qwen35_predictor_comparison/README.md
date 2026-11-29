@@ -46,6 +46,21 @@ times from `20261128-234251-utp-24-212-phases-d32419ad` (Megatron phase timers, 
 Microbatch counts match (8). The predictor excludes the optimizer step; Phantora's optimizer
 and embedding-gradient sync come to about 12 ms per step.
 
+### Step time with overlapped P2P (added 2026-11-29)
+
+Same configuration with `overlap_p2p_comm=True`, `batch_p2p_comm=False` (the blocking rows above
+are unchanged). Phantora: commit `e2879a1`, runs `20261129-132132-ovl-24-212-e2879a1a` (blocking,
+re-run) and `20261129-132307-ovl-24-212-overlap-e2879a1a`. Details:
+[`../qwen35_overlap_p2p/README.md`](../qwen35_overlap_p2p/README.md).
+
+| | Blocking P2P (ms) | Overlapped P2P (ms) | Change |
+|---|---:|---:|---:|
+| Predictor | 1177.765 | not yet obtained | |
+| Phantora | 1504.641 (1504.645 on 2026-11-28) | 1494.325 | -10.316 (-0.69%) |
+
+The predictor reads `overlap_p2p_comm` from the plan (`dp_1f1b.py`); the plan sent on 2026-11-28
+had it false. No real reference for either column.
+
 ### Per stage, per microbatch
 
 Phantora: phase-timer `forward-compute` and `backward-compute` of the first rank of each stage,
