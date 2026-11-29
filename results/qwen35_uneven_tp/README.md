@@ -72,8 +72,10 @@ be used. Evidence:
 - `run.sh` checks that the GPUs are idle only before the real stage starts.
 
 The serialized-P2P warning mentioned below is therefore not supported as a cause by this run.
-Whether the uneven path is slower on real hardware is still unknown until the clean rerun
-(`utp-l12-11-real2`, queued) finishes. The original text is kept below as written.
+Whether the uneven path is slower on real hardware is still unknown: no clean real run exists
+yet. A rerun (`utp-l12-11-real2`) was queued and cancelled on 2026-11-29 before it started,
+because the GPUs were still in use; its run directory `20261129-000927-utp-l12-11-real2-8fc261f0`
+holds no result. The original text is kept below as written.
 
 
 The only uneven-path layout that fits gpu01's two GPUs has equal TPs: `--stage-tp 1,1`, PP 2.
