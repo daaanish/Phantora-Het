@@ -87,6 +87,28 @@ The predictor's adjustment note says it appended "logical node 26 (output projec
 If its profile covers one output projection and loss rather than two, or no MTP layer, the
 gap is a workload difference, not a modelling difference. Not yet answered (asked 2026-11-28).
 
+Answer received (Zhuocong, by chat, relayed 2026-11-29): "I assume layer 0 is embedding. MTP and
+loss will be appended after layer 25 in the same stage." So the predictor's last stage does
+include MTP and the loss. A missing MTP layer is ruled out as stated. What remains unknown is
+how much work its MTP and output nodes stand for.
+
+Arithmetic that narrows it (inferred, not measured). Stages 0 and 2 both hold 8 decoder layers
+with the same mix (6 GDN + 2 full attention) at TP 2, so stage 2 minus stage 0 estimates the
+cost of everything after the decoder layers (final norm, MTP, output projection, loss), less
+the embedding lookup:
+
+| Per microbatch | Phantora (ms) | Predictor (ms) |
+|---|---:|---:|
+| Forward: stage 2 minus stage 0 | 54.5 | 27.8 |
+| Backward: stage 2 minus stage 0 | 57.9 | 44.4 |
+
+The predictor's forward cost for the tail is about half of Phantora's. That is what one
+projection to the 248,320-token vocabulary plus one loss would look like against two (main
+head and MTP head). Megatron with MTP 1 computes logits and a loss for the main hidden states
+and again for the MTP hidden states. Follow-up question for Zhuocong: does his profile time
+the vocabulary projection and loss once or twice per microbatch, and was it profiled with
+MTP on?
+
 ### Caveats on the Phantora side
 
 - Simulated only. On the real 2-GPU configurations measured so far, Phantora is 14% to 16%
