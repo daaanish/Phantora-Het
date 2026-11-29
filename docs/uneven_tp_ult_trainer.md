@@ -1,7 +1,8 @@
 # Uneven TP (per-stage tensor parallelism): what ult-trainer does and what a backport needs
 
 Written 2026-11-28. Status: backport written and checked on CPU against Megatron Core 0.16.0
-source (Part C). Not yet run in Phantora or on a GPU.
+source (Part C). First Phantora replays on gpu01 are in `results/qwen35_uneven_tp/`; there is no
+real-GPU run.
 "Read" means read in source; "inferred" marks reasoning that no code or run confirms.
 
 Phantora-Het today runs one TP size for every pipeline stage. Zhuocong Li's ult-trainer runs
@@ -243,5 +244,13 @@ Checked:
 | 4 (PP 1) | 1 | 4 | 1 | pass (groups only) |
 | 1,2 | 1 | 3 | 4 | schedule and gradients correct; embedding groups disagree between first and last stage, as expected. `HybridConfig` rejects this layout when embeddings are tied. |
 
-What this does not cover: NCCL, CUDA, Phantora's interception, the Qwen3.5 model, MTP, tied
-embedding gradient sync, the distributed optimizer, and all timing. Those need gpu01.
+What the CPU check does not cover: NCCL, CUDA, Phantora's interception, the Qwen3.5 model, MTP,
+tied embedding gradient sync, the distributed optimizer, and all timing.
+
+3. Phantora on gpu01, commit `285b919`, preset `0.8b-l12` with MTP 1, PP 3 (4,4,4), DP 1,
+   context 8,192: `--stage-tp 2,2,2` and `--stage-tp 2,1,2` complete discovery, profile and
+   replay, with per-stage shard shapes passing `validate_hybrid_structure` and no P2P size
+   mismatch in the simulator. Step times and the comparison with the uniform path are in
+   `results/qwen35_uneven_tp/README.md`. Answers to B4: P2P on the world group works in
+   Phantora; duplicate embedding groups caused no failure. Still open: real-hardware accuracy,
+   DP > 1, and numerical correctness of embedding sync and the optimizer under real NCCL.

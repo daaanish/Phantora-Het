@@ -786,6 +786,11 @@ have been produced. Peak simulation memory remains unvalidated.
   stage, and with tied embeddings (0.8B) the first and last stage must share a TP, so the
   smallest uneven case is PP 3 (TP 2,1,2 = 5 GPUs per replica). gpu01 has 2 GPUs: uneven TP
   there is simulation only, with no real reference.
+- 2026-11-28: Uneven TP first Phantora runs (gpu01, `285b919`, `0.8b-l12` 12 layers (9 GDN + 3
+  FA), MTP 1, flash, PP 3 split 4,4,4, DP 1, context 8,192; simulated only, no real reference):
+  uniform path TP 2×3 stages 1198.320 ms; uneven path TP 2,2,2 1201.706 ms (+0.28%); uneven
+  TP 2,1,2 (5 GPUs) 1219.536 ms with 7 extra untimed `ConvDType` keys. Details and limits in
+  `results/qwen35_uneven_tp/README.md`.
 
 ## Sources
 

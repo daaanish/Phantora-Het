@@ -1,0 +1,4 @@
+run_dir,commit,path,stage_tp,gpus,preset,layers,mtp,pp,stage_layers,dp,context_length,mb,ga,discovery_ms,replay_ms,untimed_compute_keys,real_ms
+20261128-210548-utp-l12-uniform-tp2-285b919d,285b919,uniform (--tp 2),"2,2,2",6,0.8b-l12,12 (9 GDN + 3 FA),1,3,"4,4,4",1,8192,1,8,1198.286,1198.320,14,none
+20261128-210206-utp-l12-222-285b919d,285b919,uneven (--stage-tp),"2,2,2",6,0.8b-l12,12 (9 GDN + 3 FA),1,3,"4,4,4",1,8192,1,8,372.281,1201.706,14,none
+20261128-210705-utp-l12-212-285b919d,285b919,uneven (--stage-tp),"2,1,2",5,0.8b-l12,12 (9 GDN + 3 FA),1,3,"4,4,4",1,8192,1,8,1219.536,1219.536,21,none
