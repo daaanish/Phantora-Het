@@ -58,6 +58,48 @@ in the order 2,1,2 then 2,2,2 then uniform. Simulated only, no real reference.
 - The 2,1,2 run again has 21 untimed keys against 14 (count from the run log; the 7 extra were
   not re-listed for this run and are assumed to be the same `ConvDType` class as at 12 layers).
 
+## Real 2-GPU run of the uneven code path: 2x slower than the uniform path (2026-11-28, unexplained)
+
+The only uneven-path layout that fits gpu01's two GPUs has equal TPs: `--stage-tp 1,1`, PP 2.
+Preset `0.8b-l12` (12 layers, 9 GDN + 3 FA), MTP 1, flash, split 6,6, DP 1, context 8,192,
+MB 1, GA 8. Commit `d32419a`. Reference: the same layout through the uniform path, QH-07af.
+
+| Path | Run | Phantora (ms) | Real (ms) | Phantora vs real | Real peak memory (MiB, rank 0 / 1) |
+|---|---|---:|---:|---:|---|
+| uniform (`--tp 1`) | `20261123-171735-upp-l12-66-d464f137` | 2362.376 | 2757.123 | -14.3% | 21,688 / 41,402 |
+| uneven (`--stage-tp 1,1`) | `20261128-221958-utp-l12-11-real-d32419ad` | 2365.734 | 5349.433 | -55.8% | 32,941 / 52,275 |
+
+- The real run completed and both ranks agree (iterations 2 to 4: 5.31, 5.37, 5.36 s), so the
+  uneven path works under real NCCL and CUDA for this layout.
+- It is 1.94x slower than the uniform path on real hardware and uses about 11 GB more memory per
+  rank. Phantora predicts the two paths within 0.15% of each other, so it does not see this.
+- Cause not established. PyTorch warns on every boundary transfer that unbatched P2P on the
+  default group is serialized with all other operations on that group in eager-init mode
+  (`test_megatron.py` passes `device_id` to `init_process_group`). That is a candidate, not a
+  finding. The memory increase is unexplained.
+- The GPUs were idle when the real stage started (`mem.csv` begins at 2 MiB), after an hour's
+  wait for another user's job. Contention during the 76 s run was not ruled out beyond that.
+- Consequence: the simulated uneven-TP step times above (2,2,2 and 2,1,2) should not be
+  trusted until this is understood, since the same communicator is used.
+
+## Comparison with Zhuocong's predictor (24 layers, TP 2,1,2, context 8,192; 2026-11-28)
+
+His predictor (`dp_1f1b.calculate_3d_iteration_time_from_plan`, Pro6000 profiles, 8 microbatches,
+blocking P2P, optimizer step not included) gives 1177.765 ms against Phantora's 1504.645 ms
+(-21.7%). Phantora per-stage times are from a phase-timer replay
+(`20261128-234251-utp-24-212-phases-d32419ad`, step 1504.689 ms), divided by 8 microbatches.
+
+| Stage (TP) | Phantora forward (ms/microbatch) | Predictor forward | Phantora backward | Predictor backward |
+|---|---:|---:|---:|---:|
+| 0 (TP 2): embedding + layers 1-8 | 22.7 | 25.9 | 32.9 | 31.5 |
+| 1 (TP 1): layers 9-16 | 27.0 | 24.2 | 54.0 | 56.2 |
+| 2 (TP 2): layers 17-24 + norm, MTP, loss | 77.2 | 53.7 | 90.8 | 75.8 |
+
+Stages 0 and 1 agree within 12%. The last stage accounts for the gap: 38.5 ms per microbatch,
+308 ms over 8 microbatches, of the 327 ms difference. Phantora also charges about 12 ms per
+step for the optimizer and embedding-gradient sync, which the predictor excludes. Neither
+number has a real reference.
+
 ## Not shown by these runs
 
 - Accuracy against real hardware (no machine with 5 GPUs was used).
