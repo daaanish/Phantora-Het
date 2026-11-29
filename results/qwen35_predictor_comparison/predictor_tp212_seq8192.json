@@ -1,0 +1,49 @@
+{
+ "_provenance": "Output of Zhuocong Li's training-time predictor for plans/qwen35_08b_seq8192_pp3_tp212_dp1.json, received by chat 2026-11-28 about 22:42. Transcribed from the chat message: typographic quotes normalised; timing_map condensed to per-stage finish times rounded to 1e-6 s. All other fields as received.",
+ "pipeline_makespan": 1.17776540996466,
+ "overlap_p2p_comm": false,
+ "sync_max": 0.0,
+ "iteration_time": 1.17776540996466,
+ "recorded_makespan": null,
+ "recorded_difference": null,
+ "num_microbatches_per_replica": 8,
+ "num_microbatches_by_replica": [8],
+ "stage_compute_fw": {"0": 0.025860963016748433, "1": 0.02418630394935608, "2": 0.05367642571926117},
+ "stage_compute_bw": {"0": 0.03145539193749428, "1": 0.056158700275421136, "2": 0.07581023492217065},
+ "boundary_comm_fw": {"0": 0.0003827968776532061, "1": 0.0003827968776532061},
+ "boundary_comm_bw": {"0": 0.0003827968776532061, "1": 0.0003827968776532061},
+ "dp_comm_stage": {"0": 0.0, "1": 0.0, "2": 0.0},
+ "stage_node_ids": {"0": ["Pro6000-0"], "1": ["Pro6000-0"], "2": ["Pro6000-0"]},
+ "stage_gpu_ids": {"0": [[0, 1]], "1": [[2]], "2": [[3, 4]]},
+ "warnings": [],
+ "timing_map_finish_seconds": {
+  "stage0_fw": [0.025861, 0.052105, 0.078348, 0.294540, 0.424410, 0.554279, 0.684149, 0.814018],
+  "stage0_bw": [0.268679, 0.398549, 0.528418, 0.658288, 0.788157, 0.918026, 1.047896, 1.177765],
+  "stage1_fw": [0.050430, 0.076674, 0.261410, 0.391280, 0.521149, 0.651018, 0.780888, 0.910757],
+  "stage1_bw": [0.236841, 0.366710, 0.496580, 0.626449, 0.756319, 0.886188, 1.016058, 1.145927],
+  "stage2_fw": [0.104489, 0.234359, 0.364228, 0.494098, 0.623967, 0.753837, 0.883706, 1.013575],
+  "stage2_bw": [0.180300, 0.310169, 0.440038, 0.569908, 0.699777, 0.829647, 0.959516, 1.089386]
+ },
+ "status": "success",
+ "time_unit": "seconds",
+ "iteration_time_ms": 1177.76540996466,
+ "method": "dp_1f1b.calculate_3d_iteration_time_from_plan; fixed-plan timing for 3d_iter",
+ "optimizer_step_included": false,
+ "approved_adjustments": [
+  "Append logical node 26 (output projection/loss) to stage 2 at TP2 on GPUs 3 and 4.",
+  "Use measured Pro6000 TP1->TP1 latency and bandwidth for TP1->TP2 and TP2->TP1."
+ ],
+ "network_approximation": {"latency_seconds": 4.137428558673484e-05, "bandwidth_profile_units": 45.764399788043264},
+ "source_sha256": {
+  "profiles/Qwen3.5-0.8B/8192/llm_info.json": "63d9f59e495c64ee6ff715697e5aca9c269ee3e017bc66789647b73b3610fa22",
+  "profiles/Qwen3.5-0.8B/8192/Pro6000/profile.json": "4760f78e480032257df84ce1e897e24c8b69809f6bf0e1d892bde4d2a04bec27",
+  "profiles/Qwen3.5-0.8B/8192/Pro6000/edge_profiles.json": "d2552702b3079889653c16033a16a8d036e471fcc2ac7bac03c117c6d31f1c0e",
+  "network/intra_node_Pro6000.json": "692b489c691eb70e91fc95b901982b5c669c3d2ba052a2577943f92deb6ed4a2",
+  "dp_1f1b.py": "a72b859164488860b3c6517a88a2de81f7fa80998ca00b1684b7c0e1c8109486"
+ },
+ "phantora_reference_ms": 1504.645,
+ "difference_from_phantora_ms": -326.87959003534,
+ "difference_from_phantora_percent": -21.724698519274646,
+ "independent_event_replay_seconds": 1.17776540996466,
+ "independent_event_replay_matches": true
+}

@@ -801,6 +801,12 @@ have been produced. Peak simulation memory remains unvalidated.
   real 2757.123 ms, Phantora 2362.376 ms (-14.3%). A boundary between different TP sizes has
   not run on real GPUs. Also compared TP 2,1,2 (24 layers) with Zhuocong's predictor: 1177.8 ms
   against Phantora 1504.6 ms, the gap being the last stage. `results/qwen35_uneven_tp/README.md`.
+- 2026-11-29: User stated the end goal of replacing Zhuocong's analytical training-time
+  predictor with Phantora. Opened `results/qwen35_predictor_comparison/` as the record for every
+  configuration both tools have been run on. First entry: 24 layers, MTP 1, PP 3, TP 2,1,2,
+  DP 1, context 8,192: predictor 1177.765 ms, Phantora 1504.645 ms, no real reference; stages
+  0 and 1 agree within 14%, the last stage accounts for 308 of the 327 ms. Next: predictor
+  numbers for the three 24-layer TP 2 configurations that have real measurements.
 
 ## Sources
 

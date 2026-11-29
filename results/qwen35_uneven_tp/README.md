@@ -80,6 +80,8 @@ Step = mean of iterations 2 to 4 of the slower rank.
 
 ## Comparison with Zhuocong's predictor (24 layers, TP 2,1,2, context 8,192; 2026-11-28)
 
+Full record, raw predictor output and follow-up plan: [`../qwen35_predictor_comparison/README.md`](../qwen35_predictor_comparison/README.md).
+
 His predictor (`dp_1f1b.calculate_3d_iteration_time_from_plan`, Pro6000 profiles, 8 microbatches,
 blocking P2P, optimizer step not included) gives 1177.765 ms against Phantora's 1504.645 ms
 (-21.7%). Phantora per-stage times are from a phase-timer replay

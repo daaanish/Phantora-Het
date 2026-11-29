@@ -1,0 +1,4 @@
+stage,tp,contents,phantora_fw_ms_per_mb,predictor_fw_ms_per_mb,fw_diff_pct,phantora_bw_ms_per_mb,predictor_bw_ms_per_mb,bw_diff_pct,phantora_compute_ms_per_step,predictor_compute_ms_per_step,compute_diff_ms_per_step
+0,2,embedding + decoder layers 1-8,22.73,25.86,+13.8,32.89,31.46,-4.4,444.9,458.5,+13.6
+1,1,decoder layers 9-16,27.02,24.19,-10.5,54.05,56.16,+3.9,648.6,642.8,-5.8
+2,2,decoder layers 17-24 + final norm + MTP + loss,77.19,53.68,-30.5,90.81,75.81,-16.5,1344.0,1035.9,-308.1
