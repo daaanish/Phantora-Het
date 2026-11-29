@@ -216,7 +216,9 @@ impl CudaCall {
             NcclBcast { comm, .. }
             | NcclAllReduce { comm, .. }
             | NcclAllGather { comm, .. }
-            | NcclReduceScatter { comm, .. } => Some(comm.clone()),
+            | NcclReduceScatter { comm, .. }
+            | NcclSend { comm, .. }
+            | NcclRecv { comm, .. } => Some(comm.clone()),
             _ => None,
         }
     }
@@ -236,7 +238,9 @@ impl CudaCall {
             NcclBcast { stream, .. }
             | NcclAllReduce { stream, .. }
             | NcclAllGather { stream, .. }
-            | NcclReduceScatter { stream, .. } => Some(*stream),
+            | NcclReduceScatter { stream, .. }
+            | NcclSend { stream, .. }
+            | NcclRecv { stream, .. } => Some(*stream),
             _ => None,
         }
     }

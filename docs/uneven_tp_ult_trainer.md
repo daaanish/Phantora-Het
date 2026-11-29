@@ -87,7 +87,7 @@ The complete diff of the vendored tree against upstream `0823c731` is six files:
 |---|---|---|
 | `core/parallel_state.py` | `HeterogeneousRankGenerator`, env-var switch, `_TP_SIZE_THIS_STAGE` | yes, the core |
 | `core/utils.py`, `core/pipeline_parallel/utils.py` | `get_pg_size/rank`, `is_pp_first/last_stage` accept a list of PP groups | yes (list PP group) |
-| `core/pipeline_parallel/schedules.py` | overlapped P2P for the non-interleaved (1F1B) schedule | no, a separate optimisation |
+| `core/pipeline_parallel/schedules.py` | overlapped P2P for the non-interleaved (1F1B) schedule | no, a separate optimisation (ported 2026-11-29, see `docs/overlap_p2p.md`) |
 | `training/training.py`, `training/models/dist_utils.py` | DDP init CUDA-stream fix | no |
 
 ### A3. Pipeline boundary between stages of different TP (Bridge side)
@@ -187,8 +187,9 @@ Harness changes:
 - The three `pp_rank = rank // (TP*DP)` sites use the topology instead.
 - `test_megatron.py` passes `p2p_communicator` and `pg_collection` to the 1F1B schedule.
 
-Not ported: `train_from_plan.py` (planner-to-launch compiler), checkpoint changes, the
-overlapped-P2P schedule edit, the DDP stream fix.
+Not ported: `train_from_plan.py` (planner-to-launch compiler), checkpoint changes, the DDP
+stream fix. The overlapped-P2P schedule edit was not part of this port; it was ported
+separately on 2026-11-29 (`docs/overlap_p2p.md`).
 
 ### B3. Differences from his setup that the port has to face
 

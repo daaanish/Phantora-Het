@@ -1729,6 +1729,26 @@ impl Simulator {
 
     pub fn handle_exit(&mut self, host: ResponseId, curr_time: i64) {
         log::debug!("{:?} exited at {}", host, curr_time);
+
+        // A rank that exits with posted but unmatched P2P operations means a send/recv
+        // mismatch: anything waiting on them never completes. Report it instead of
+        // leaving it silent.
+        for (kind, waiting) in [("send", &self.send_waiting), ("recv", &self.recv_waiting)] {
+            for (key, queue) in waiting.iter() {
+                let unmatched = queue.iter().filter(|e| e.host == host.host).count();
+                if unmatched > 0 {
+                    log::warn!(
+                        "{:?} exited with {} unmatched NCCL P2P {} operation(s) for rank {}->{}",
+                        host,
+                        unmatched,
+                        kind,
+                        key.1,
+                        key.2
+                    );
+                }
+            }
+        }
+
         self.exited_hosts.insert(host.host, curr_time);
 
         // In record mode, dump the profiled timing caches to the DB. Idempotent

@@ -1,0 +1,97 @@
+# Overlapped pipeline P2P for 1F1B (`--overlap-p2p`)
+
+Port of Zhuocong Li's `overlap_p2p_comm` support for the non-interleaved 1F1B schedule
+(commit `c8678653`, "feat(training): support non-interleaved P2P overlap", in
+Purdue-ISL/Megatron-Bridge's vendored Megatron-LM 0.19) onto the stock `megatron-core==0.16.0`
+wheel this repository runs. Written 2026-11-29.
+
+Status: schedule ported and checked on CPU. **Not yet run under Phantora or on real GPUs**, so
+there is no timing result and no validation yet.
+
+## What it changes
+
+Stock 0.16.0 raises on `overlap_p2p_comm` in `forward_backward_pipelining_without_interleaving`.
+`tests/p2p_overlap.py` holds a copy of that function with his change re-applied. With overlap
+off it is statement-for-statement the stock function. With overlap on, steady state and
+cooldown post their P2P without waiting:
+
+| Step in one steady-state iteration | Blocking (default) | Overlapped |
+|---|---|---|
+| after forward compute | send activation and receive gradient, wait for both | post activation send and next-activation receive; post gradient receive, wait for the gradient only |
+| backward compute | nothing in flight | activation send and next-activation receive in flight |
+| after backward compute | send gradient and receive next activation, wait for both | post gradient send (waited once, after cooldown); wait for the activation send/receive |
+
+Warmup and the first steady-state receive stay blocking, as in his version. The activation send
+is posted before the gradient receive: his comment notes that posting the two unmatched receives
+first on adjacent stages creates a cycle.
+
+Overlap requires unbatched P2P, so `--overlap-p2p` sets `overlap_p2p_comm=True` and
+`batch_p2p_comm=False`. The default path keeps Megatron's defaults (batched P2P followed by
+`torch.cuda.synchronize()`), so **overlap on vs off changes two things at once** on the uniform-TP
+path: overlap, and batched-with-synchronize vs unbatched. On the uneven-TP path (`--stage-tp`)
+P2P is already unbatched, so there only overlap changes.
+
+Adaptations from his 0.19 code to 0.16.0: `is_pp_first_stage(pp_group)` / `is_pp_last_stage(pp_group)`
+instead of communicator properties, `backward_step(..., model_type, config)`, the
+`pp_group.rank() == 0` grad-sync check, and no multi-module pipeline branch (0.16.0 has none).
+
+## How to use
+
+- `test_megatron.py --overlap_p2p` (needs PP > 1, no virtual pipeline).
+- gpu01: `run.sh <name> ... --pp 2 --overlap-p2p`. `config.json` records `overlap_p2p_comm` and
+  `batch_p2p_comm`.
+- Works with the stock `P2PCommunicator` and with `uneven_tp.UnevenP2PCommunicator`.
+- Do not combine timed runs with `--phases`: phase timers synchronise CUDA and remove the overlap.
+
+## CPU checks (2026-11-29)
+
+macOS, torch 2.15.0 CPU, gloo backend, Megatron source 0.16.0, one process per rank, DP 1 unless
+noted. Model: one parameter per stage (no Qwen3.5 model, no MTP, no context length involved).
+
+`tests/uneven_tp_cpu_check.py <stage TP> <DP> <microbatches> [overlap] [ported] [stock]` compares
+every rank's received activations, accumulated gradient and loss count with the expected values;
+a 120 s timeout reports a deadlock.
+
+| Stage TP | Microbatches | Stock schedule, blocking | `p2p_overlap.py`, overlap off | `p2p_overlap.py`, overlap on | overlap on, stock communicator |
+|---|---|---|---|---|---|
+| 1,1 | 1, 2, 4, 8 | pass | pass | pass | pass |
+| 1,1,1 | 1, 2, 4, 8 | pass | pass | pass | pass |
+| 1,1,1,1 | 1, 2, 4, 8 | not run | not run | not run | pass |
+| 2,1,2 | 1, 2, 4, 8 | pass | pass | pass | n/a (uneven) |
+| 1,2,1,1 | 1, 2, 4, 8 | pass | pass | pass | n/a (uneven) |
+| 2,1,2 at DP 2 | 4 | not run | not run | pass | n/a (uneven) |
+
+`tests/p2p_overlap_order_check.py [PP] [microbatches]` (port of his unit test, recording fake
+communicator, one process) asserts for every stage that each steady-state iteration runs
+forward compute, activation post, gradient-receive post and wait, backward compute, gradient-send
+post, activation wait, in that order, and that gradient sends are waited only after cooldown.
+Passes for PP 2, 3, 4 with 1, 2, 4, 8 microbatches.
+
+What these do not cover: NCCL, CUDA, Phantora's interception, the Qwen3.5 model, MTP, the
+distributed optimizer, and all timing. gloo buffers sends differently from NCCL, so a pass here
+does not rule out an NCCL-only ordering deadlock.
+
+## Simulator side
+
+Read of `phantora/phantora/src/simulator.rs` (P2P matching, `schedule_p2p_flow`): a transfer
+starts when both sides have posted and each side's NCCL stream is free, and `.wait()` is a
+`cudaStreamWaitEvent`, the same mechanism as overlapped gradient reduction. No matching or timing
+change was made. Posting early and waiting late has never been run through the simulator.
+
+Two observability changes, **not compiled yet** (no Rust toolchain on the machine they were
+written on; the gpu01 build is the first compile):
+
+- `cuda_call/src/lib.rs`: `get_cuda_stream` / `get_nccl_comm` now cover `NcclSend` / `NcclRecv`.
+  The visualizer unwrapped `get_cuda_stream()` for every communication event and would panic on a
+  P2P transfer.
+- `phantora/src/simulator.rs` `handle_exit`: warns when a rank exits with unmatched posted P2P
+  operations.
+
+Expected limits of the simulated overlap (from the code, not measured): no per-operation latency,
+no contention between communication and compute, single-host transfers at a fixed loopback rate,
+and every send waits for its matching receive.
+
+## Still to do
+
+gpu01, Qwen3.5-0.8B, MTP on, flash attention, TP 1 x DP 1 x PP 2, real and simulated, overlap on
+and off; then the overlap column in `results/qwen35_predictor_comparison`.

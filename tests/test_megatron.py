@@ -341,6 +341,7 @@ def main(
     phase_timings=False,
     trace_dir=None,
     stage_tp=None,
+    overlap_p2p=False,
 ):
     if trace_dir is not None and iterations < 4:
         raise ValueError("Tracing needs at least four iterations (iterations 2 and 3 are traced)")
@@ -490,6 +491,17 @@ def main(
     optim = get_optimizer(model, timers=timers)
 
     pp_size = pipeline_model_parallel_size
+    pipelining_without_interleaving = forward_backward_pipelining_without_interleaving
+    if overlap_p2p:
+        # Overlapped pipeline P2P for 1F1B (tests/p2p_overlap.py: Megatron 0.16.0's schedule with
+        # Zhuocong's overlap change). Needs unbatched P2P; both communicators read the config
+        # at call time.
+        from p2p_overlap import forward_backward_pipelining_without_interleaving as pipelining_without_interleaving
+        for model_chunk in iter_model_chunks(model):
+            model_chunk.config.overlap_p2p_comm = True
+            model_chunk.config.batch_p2p_comm = False
+        if torch.distributed.get_rank() == 0:
+            print("[Phantora] pipeline P2P: overlapped (overlap_p2p_comm=True, batch_p2p_comm=False)", flush=True)
     uneven_schedule = {}
     if topology is not None and pp_size > 1:
         from uneven_tp import make_p2p_communicator
@@ -563,7 +575,7 @@ def main(
                 forward_only=False,
             )
         elif pp_size > 1:
-            forward_backward_pipelining_without_interleaving(
+            pipelining_without_interleaving(
                 forward_step_func=functools.partial(forward_step_func, device),
                 data_iterator=train_iterator,
                 model=model,
@@ -641,6 +653,9 @@ if __name__ == "__main__":
         help="Write torch.profiler traces of iterations 2 (CUDA only) and 3 (CPU+CUDA, shapes) per rank; slows those steps.")
     parser.add_argument("--phase_timings", action="store_true",
         help="Megatron phase timers (excluding iteration 0); synchronizes CUDA, so run as a separate pass.")
+    parser.add_argument("--overlap_p2p", action="store_true",
+        help="Overlap pipeline P2P with backward compute in the 1F1B schedule (overlap_p2p_comm=True, "
+             "batch_p2p_comm=False; tests/p2p_overlap.py). Needs PP > 1 and no virtual pipeline.")
     parser.add_argument("--global_batch_size", type=int, default=None)
     parser.add_argument("--data_parallel_size", type=int, default=None)
     parser.add_argument("--tensor_parallel_size", type=int, default=4)
@@ -702,6 +717,9 @@ if __name__ == "__main__":
     if args.stage_tensor_parallel_sizes is not None and (
             args.hybrid_preset is None or args.virtual_pipeline_model_parallel_size is not None):
         parser.error("--stage_tensor_parallel_sizes requires --hybrid-preset and no virtual pipeline")
+    if args.overlap_p2p and (
+            args.pipeline_model_parallel_size < 2 or args.virtual_pipeline_model_parallel_size is not None):
+        parser.error("--overlap_p2p requires --pipeline_model_parallel_size > 1 and no virtual pipeline")
     hybrid_config = None
     if args.hybrid_preset is not None:
         import sys
@@ -756,5 +774,6 @@ if __name__ == "__main__":
         phase_timings=args.phase_timings,
         trace_dir=args.trace_dir,
         stage_tp=args.stage_tensor_parallel_sizes,
+        overlap_p2p=args.overlap_p2p,
     )
     disable_function_tracer()

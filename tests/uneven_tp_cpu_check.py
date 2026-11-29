@@ -7,7 +7,12 @@ activations and gradient against the topology.
 
     PORT=29500 PYTHONPATH=tests:<megatron-core 0.16.0 source> python3 tests/uneven_tp_cpu_check.py 2,1,2 1 4
 
-Arguments: stage TP sizes, DP, microbatches (default 4). Needs torch (CPU build is enough).
+Arguments: stage TP sizes, DP, microbatches (default 4), then optional mode words:
+  overlap   run tests/p2p_overlap.py's schedule with overlap_p2p_comm=True, batch_p2p_comm=False
+            (default: Megatron's own schedule, blocking P2P)
+  ported    run tests/p2p_overlap.py's schedule with overlap off (must equal the stock schedule)
+  stock     use Megatron's own P2PCommunicator instead of the uneven-TP one (needs all stage TP 1)
+Needs torch (CPU build is enough).
 A first/last stage TP mismatch (e.g. 1,2) reports disagreeing embedding groups: expected, and the
 reason tied embeddings are rejected for such layouts.
 """
@@ -19,6 +24,8 @@ def worker():
     from uneven_tp import Topology, initialize_uneven_model_parallel, make_p2p_communicator, parse_stage_tp
     rank, world = int(os.environ["RANK"]), int(os.environ["WORLD_SIZE"])
     stage_tp, dp, mbs = parse_stage_tp(sys.argv[1]), int(sys.argv[2]), int(sys.argv[3])
+    modes = set(sys.argv[4:])
+    overlap = "overlap" in modes
     dist.init_process_group(backend="gloo", init_method=f"tcp://127.0.0.1:{os.environ['PORT']}", rank=rank, world_size=world)
     from megatron.core import parallel_state as ps
     topology = Topology.from_stage_tp(stage_tp, dp)
@@ -40,11 +47,16 @@ def worker():
         torch.zeros = lambda *a, **k: real_zeros(*a, **{**k, "device": "cpu"} if k.get("device") == "cuda" else k)
         from megatron.core.enums import ModelType
         from megatron.core.transformer.transformer_config import TransformerConfig
-        from megatron.core.pipeline_parallel.schedules import forward_backward_pipelining_without_interleaving
+        if overlap or "ported" in modes:
+            from p2p_overlap import forward_backward_pipelining_without_interleaving
+        else:
+            from megatron.core.pipeline_parallel.schedules import forward_backward_pipelining_without_interleaving
         config = TransformerConfig(num_layers=pp, hidden_size=8, num_attention_heads=8,
                                    tensor_model_parallel_size=topology.tp_size_of(rank),
                                    pipeline_model_parallel_size=pp, pipeline_dtype=torch.float32,
-                                   deallocate_pipeline_outputs=False)
+                                   deallocate_pipeline_outputs=False,
+                                   **(dict(overlap_p2p_comm=True, batch_p2p_comm=False) if overlap else
+                                      dict(batch_p2p_comm=False) if "stock" in modes else {}))
         class Stage(torch.nn.Module):
             def __init__(self):
                 super().__init__()
@@ -64,10 +76,11 @@ def worker():
                 seen.append(float(model.input_tensor.mean()))
             return out, lambda output: (output.mean(), {"loss": output.mean().detach()})
         comm, pgc = make_p2p_communicator(topology, config)
+        schedule_groups = {} if "stock" in modes else dict(p2p_communicator=comm, pg_collection=pgc)
         losses = forward_backward_pipelining_without_interleaving(
             forward_step_func=forward_step, data_iterator=iter(range(10 ** 6)), model=model,
             num_microbatches=mbs, seq_length=4, micro_batch_size=1, forward_only=False,
-            p2p_communicator=comm, pg_collection=pgc)
+            **schedule_groups)
         info.update(grad=float(model.w.grad), seen=sorted(set(round(v, 6) for v in seen)),
                     losses=len(losses), send_next=list(comm.send_next_ranks), send_prev=list(comm.send_prev_ranks))
     print("INFO " + json.dumps(info), flush=True)
@@ -80,7 +93,10 @@ def parent():
     mbs = sys.argv[3] if len(sys.argv) > 3 else "4"
     topology = Topology.from_stage_tp(stage_tp, dp)
     world, pp = topology.world_size, topology.pipeline_parallel_size
-    procs = [subprocess.Popen([sys.executable, __file__, sys.argv[1], sys.argv[2], mbs],
+    modes = sys.argv[4:]
+    if set(modes) - {"overlap", "ported", "stock"}: sys.exit(f"unknown mode in {modes}")
+    if "stock" in modes and set(stage_tp) != {1}: sys.exit("stock needs every stage TP to be 1")
+    procs = [subprocess.Popen([sys.executable, __file__, sys.argv[1], sys.argv[2], mbs, *modes],
                               env=dict(os.environ, RANK=str(r), WORLD_SIZE=str(world), WORKER="1"),
                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) for r in range(world)]
     infos, failed = {}, False
@@ -125,7 +141,7 @@ def parent():
         for r in range(world):
             for peer in infos[r]["embd"] or []:
                 check(r, f"embd agrees with {peer}", infos[peer]["embd"], infos[r]["embd"])
-    print(f"stage_tp={stage_tp} dp={dp} world={world} mbs={mbs}:", "OK" if not errors else "FAIL")
+    print(f"stage_tp={stage_tp} dp={dp} world={world} mbs={mbs} mode={'+'.join(modes) or 'blocking'}:", "OK" if not errors else "FAIL")
     for e in errors: print("  " + e)
     sys.exit(bool(errors))
 

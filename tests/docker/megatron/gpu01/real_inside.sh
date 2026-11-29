@@ -23,4 +23,4 @@ exec torchrun --standalone --nproc-per-node="$world" --log-dir="$out/ranks" --re
     --hybrid-preset "$QH_PRESET" --tensor_parallel_size "$QH_TP" --data_parallel_size "$dp" \
     --pipeline_model_parallel_size "$pp" --sequence_length "$QH_SEQ" --micro_batch_size "$QH_MB" \
     --global_batch_size "$QH_GBS" --iterations "$QH_ITERS" --mtp-layers "${QH_MTP:-0}" \
-    ${QH_STAGE_LAYERS:+--pipeline_stage_layers "$QH_STAGE_LAYERS"} ${QH_STAGE_TP:+--stage_tensor_parallel_sizes "$QH_STAGE_TP"} ${QH_PHASES:+--phase_timings} ${QH_TRACE:+--trace_dir "$out/traces"}
+    ${QH_STAGE_LAYERS:+--pipeline_stage_layers "$QH_STAGE_LAYERS"} ${QH_STAGE_TP:+--stage_tensor_parallel_sizes "$QH_STAGE_TP"} ${QH_OVERLAP_P2P:+--overlap_p2p} ${QH_PHASES:+--phase_timings} ${QH_TRACE:+--trace_dir "$out/traces"}
