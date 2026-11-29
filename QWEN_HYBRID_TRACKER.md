@@ -775,6 +775,17 @@ have been produced. Peak simulation memory remains unvalidated.
   timing coverage must include surrounding ops and all rank-local/full-depth keys;
   cuda_add_latency is in microseconds; strict failure needs runner coordination;
   placeholder autograd does not establish activation-memory accuracy.
+- 2026-11-28: Uneven TP (a different TP size per pipeline stage). Read Zhuocong Li's
+  implementation in `Purdue-ISL/Megatron-Bridge` `d03fcfe1` (pinned by ult-trainer `9944a5a`;
+  vendored Megatron-LM 0.19.0) and recorded it in `docs/uneven_tp_ult_trainer.md`. User chose
+  to backport onto Megatron Core 0.16.0 as runtime patches rather than move to his 0.19 tree.
+  Added `tests/uneven_tp.py` and `--stage-tp` (run.sh) / `--stage_tensor_parallel_sizes`
+  (test_megatron.py). Checked on CPU only (unit tests; real 0.16.0 group init and 1F1B schedule
+  over gloo for six layouts, table in the doc). No Phantora or GPU run yet, so no result row.
+  Constraints carried over: power-of-two stage TPs each dividing the largest, same DP on every
+  stage, and with tied embeddings (0.8B) the first and last stage must share a TP, so the
+  smallest uneven case is PP 3 (TP 2,1,2 = 5 GPUs per replica). gpu01 has 2 GPUs: uneven TP
+  there is simulation only, with no real reference.
 
 ## Sources
 

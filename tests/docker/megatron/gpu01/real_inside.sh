@@ -17,8 +17,10 @@ python3 /qh-src/tests/docker/megatron/gpu01/verify_torch.py
 out=/qh-run/${QH_REAL_DIR:-real}
 cd "$out"
 pp=${QH_PP:-1} dp=${QH_DP:-1}
-exec torchrun --standalone --nproc-per-node="$((QH_TP * pp * dp))" --log-dir="$out/ranks" --redirects=3 /qh-src/tests/test_megatron.py \
+world=$((QH_TP * pp * dp))
+[[ -z ${QH_STAGE_TP:-} ]] || world=$((dp * ($(tr ',' '+' <<< "$QH_STAGE_TP"))))   # uneven TP
+exec torchrun --standalone --nproc-per-node="$world" --log-dir="$out/ranks" --redirects=3 /qh-src/tests/test_megatron.py \
     --hybrid-preset "$QH_PRESET" --tensor_parallel_size "$QH_TP" --data_parallel_size "$dp" \
     --pipeline_model_parallel_size "$pp" --sequence_length "$QH_SEQ" --micro_batch_size "$QH_MB" \
     --global_batch_size "$QH_GBS" --iterations "$QH_ITERS" --mtp-layers "${QH_MTP:-0}" \
-    ${QH_STAGE_LAYERS:+--pipeline_stage_layers "$QH_STAGE_LAYERS"} ${QH_PHASES:+--phase_timings} ${QH_TRACE:+--trace_dir "$out/traces"}
+    ${QH_STAGE_LAYERS:+--pipeline_stage_layers "$QH_STAGE_LAYERS"} ${QH_STAGE_TP:+--stage_tensor_parallel_sizes "$QH_STAGE_TP"} ${QH_PHASES:+--phase_timings} ${QH_TRACE:+--trace_dir "$out/traces"}

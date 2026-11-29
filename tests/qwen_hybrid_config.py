@@ -8,6 +8,7 @@ from dataclasses import dataclass, replace
 import math
 
 from pipeline_split import stage_ranges, validate_stage_layers
+from uneven_tp import Topology, validate_stage_tp
 
 QWEN35_CONFIG_REVISION = "c202236235762e1c871ad0ccb60c8ee5ba337b9a"
 QWEN35_CONFIG_SOURCE = (
@@ -149,6 +150,9 @@ class HybridConfig:
     mtp_num_layers: int = 0
     # Decoder layers per PP stage, e.g. (7, 9, 9, 7); None = Megatron's even split.
     pipeline_stage_layers: tuple[int, ...] | None = None
+    # Uneven TP: tensor-parallel size per PP stage, e.g. (2, 1, 2); None = tensor_parallel_size on
+    # every stage. When set, tensor_parallel_size is the largest entry. See tests/uneven_tp.py.
+    stage_tensor_parallel_sizes: tuple[int, ...] | None = None
     dtype: str = "bfloat16"
 
     def __post_init__(self):
@@ -159,8 +163,15 @@ class HybridConfig:
             "expert_parallel_size",
         ):
             _positive_int(name, getattr(self, name))
-        if self.world_size != self.tensor_parallel_size * self.data_parallel_size * self.pipeline_parallel_size:
-            raise ValueError("world_size must equal TP * DP * PP")
+        if self.stage_tensor_parallel_sizes is not None:
+            sizes = validate_stage_tp(self.stage_tensor_parallel_sizes, self.pipeline_parallel_size)
+            Topology.from_stage_tp(sizes, self.data_parallel_size)
+            if self.tensor_parallel_size != max(sizes):
+                raise ValueError("tensor_parallel_size must be the largest stage TP size")
+            if self.model.tie_word_embeddings and sizes[0] != sizes[-1]:
+                raise ValueError("tied embeddings need the first and last stage to use the same TP size")
+        if self.world_size != self.data_parallel_size * sum(self.stage_tp_sizes):
+            raise ValueError("world_size must equal TP * DP * PP (DP * sum of stage TP sizes with uneven TP)")
         if self.context_parallel_size != 1 or self.expert_parallel_size != 1:
             raise ValueError("hybrid initially requires CP=1 and EP=1")
         if self.virtual_pipeline_size is not None:
@@ -185,10 +196,25 @@ class HybridConfig:
             "hidden_size", "ffn_hidden_size", "vocab_size", "num_attention_heads",
             "num_query_groups", "linear_num_key_heads", "linear_num_value_heads",
         ):
-            if getattr(self.model, name) % self.tensor_parallel_size:
+            if any(getattr(self.model, name) % tp for tp in set(self.stage_tp_sizes)):
                 raise ValueError(f"{name} must be divisible by TP")
         if self.global_batch_size != self.effective_batch_size:
             raise ValueError("global_batch_size must equal micro_batch_size * gradient_accumulation * DP")
+
+    @property
+    def stage_tp_sizes(self):
+        """TP size of every PP stage (all equal unless stage_tensor_parallel_sizes is set)."""
+        if self.stage_tensor_parallel_sizes is not None:
+            return tuple(self.stage_tensor_parallel_sizes)
+        return (self.tensor_parallel_size,) * self.pipeline_parallel_size
+
+    def pipeline_rank(self, rank):
+        """PP stage of a global rank: Megatron's tp-dp-pp order, stage-major with uneven TP."""
+        if type(rank) is not int or not 0 <= rank < self.world_size:
+            raise ValueError("rank must be in [0, world_size)")
+        if self.stage_tensor_parallel_sizes is not None:
+            return Topology.from_stage_tp(self.stage_tensor_parallel_sizes, self.data_parallel_size).stage_of(rank)
+        return rank // (self.tensor_parallel_size * self.data_parallel_size)
 
     @property
     def effective_batch_size(self):
@@ -230,7 +256,15 @@ def configure_hybrid_args(args, argv, world_size):
         args.tensor_parallel_size = 1
     if "--sequence_length" not in supplied:
         args.sequence_length = 128
-    tp_pp = args.tensor_parallel_size * args.pipeline_model_parallel_size
+    stage_tp = getattr(args, "stage_tensor_parallel_sizes", None)
+    if stage_tp is not None:
+        stage_tp = validate_stage_tp(stage_tp, args.pipeline_model_parallel_size)
+        if "--tensor_parallel_size" in supplied and args.tensor_parallel_size != max(stage_tp):
+            raise ValueError("--tensor_parallel_size must be the largest stage TP size (or omitted)")
+        args.tensor_parallel_size = max(stage_tp)
+        tp_pp = sum(stage_tp)   # ranks per data replica
+    else:
+        tp_pp = args.tensor_parallel_size * args.pipeline_model_parallel_size
     _positive_int("TP * PP", tp_pp)
     if world_size % tp_pp:
         raise ValueError("world_size must be divisible by TP * PP")
@@ -256,4 +290,5 @@ def configure_hybrid_args(args, argv, world_size):
         recompute_activations=args.recompute_activations,
         mtp_num_layers=getattr(args, "mtp_layers", 0),
         pipeline_stage_layers=getattr(args, "pipeline_stage_layers", None),
+        stage_tensor_parallel_sizes=stage_tp,
     )

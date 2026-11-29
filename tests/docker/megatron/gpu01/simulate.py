@@ -36,6 +36,8 @@ parser.add_argument("--data-parallel-size", type=int, default=1,
                     help="DP replicas; --gradient-accumulation is per replica, global batch = MB * GA * DP")
 parser.add_argument("--pipeline-stage-layers", default=None,
                     help="uneven PP: decoder layers per stage, e.g. 1,3 (default: even split)")
+parser.add_argument("--stage-tp", default=None,
+                    help="uneven TP: TP size per PP stage, e.g. 2,1,2; world = DP * sum (default: uniform TP)")
 parser.add_argument("--iterations", type=int, default=4)
 parser.add_argument("--mtp-layers", type=int, default=0, help="trained MTP layers (0 = off)")
 parser.add_argument("--vram-mib", type=int, default=97887)
@@ -58,14 +60,19 @@ from hybrid_run import stop_processes, validate_final_status, wait_all
 from qwen_hybrid_config import HYBRID_PRESETS, HybridConfig
 from qwen_hybrid_control import expected_events
 from pipeline_split import parse_stage_layers
+from uneven_tp import parse_stage_tp
 
 TP = args.tensor_parallel_size
 PP = args.pipeline_parallel_size
 DP = args.data_parallel_size
-WORLD = TP * DP * PP  # all ranks on this one host
+STAGE_TP = parse_stage_tp(args.stage_tp)   # uneven TP: one TP size per PP stage
+if STAGE_TP is not None:
+    TP = max(STAGE_TP)
+WORLD = DP * sum(STAGE_TP) if STAGE_TP is not None else TP * DP * PP  # all ranks on this one host
 WORKLOAD = HybridConfig(model=HYBRID_PRESETS[args.preset], tensor_parallel_size=TP,
                         pipeline_parallel_size=PP, data_parallel_size=DP, world_size=WORLD,
                         pipeline_stage_layers=parse_stage_layers(args.pipeline_stage_layers),
+                        stage_tensor_parallel_sizes=STAGE_TP,
                         sequence_length=args.sequence_length, micro_batch_size=args.micro_batch_size,
                         gradient_accumulation=args.gradient_accumulation,
                         global_batch_size=args.micro_batch_size * args.gradient_accumulation * DP,
@@ -91,7 +98,7 @@ def prepare(output, shared):
     run_id = uuid.uuid4().hex
     # Core's default rank order is TP-DP-PP; PP is the slowest-varying coordinate.
     plan = dict(run_id=run_id, expected_world=WORLD, expected={
-        str(rank): expected_events(WORKLOAD, rank // (TP * DP), ITERATIONS) for rank in range(WORLD)})
+        str(rank): expected_events(WORKLOAD, WORKLOAD.pipeline_rank(rank), ITERATIONS) for rank in range(WORLD)})
     write_json(output / "plan.json", plan)
     (output / "netconfig.toml").write_bytes(args.calibrated_netconfig.read_bytes())
     for name in ("home", "tmp", "triton"):
@@ -143,7 +150,8 @@ def prepare(output, shared):
                         "--iterations", str(ITERATIONS),
                         *(["--mtp-layers", str(args.mtp_layers)] if args.mtp_layers else []),
                         *(["--phase_timings"] if args.phase_timings else []),
-                        *(["--pipeline_stage_layers", args.pipeline_stage_layers] if args.pipeline_stage_layers else [])], runner_env),
+                        *(["--pipeline_stage_layers", args.pipeline_stage_layers] if args.pipeline_stage_layers else []),
+                        *(["--stage_tensor_parallel_sizes", args.stage_tp] if args.stage_tp else [])], runner_env),
     )
     write_json(output / "commands.json", commands)
     write_json(output / "workload.json", dict(

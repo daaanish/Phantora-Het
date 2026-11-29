@@ -77,6 +77,11 @@ tests/docker/megatron/gpu01/run.sh <name> --preset 0.8b --seq 8192 --base-db <db
   `per-run`) and `wall_s` (whole stage) in its directory and in `summary.json`.
 - `--pp N` (default 1) and `--stage-layers 1,3` (uneven split, one decoder-layer count per
   stage; default Megatron's even split).
+- `--stage-tp 2,1,2` (added 2026-11-28, not yet run on gpu01): uneven TP, one TP size per
+  pipeline stage, replacing `--tp`. Powers of two, each dividing the largest; GPUs =
+  DP × sum of the entries. The 0.8B presets tie embeddings, so the first and last entry must be
+  equal (smallest uneven case: PP 3, `2,1,2`, 5 GPUs). That exceeds gpu01's two GPUs, so only
+  the simulated stages can run. Mechanism and limits: `docs/uneven_tp_ult_trainer.md`.
 - `--dp N` (default 1, as in every run before it was added): data-parallel replicas.
   GPUs = TP × PP × DP; gpu01's two GPUs allow a real run for TP 2, TP 1 PP 2 or TP 1 DP 2.
   Simulated stages accept any world size (all ranks on one simulated host at the measured

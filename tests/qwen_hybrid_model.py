@@ -224,7 +224,7 @@ def validate_hybrid_structure(model, workload, pp_rank):
     if len(layers) != len(expected):
         raise RuntimeError("hybrid local layer count mismatch")
     checked = []
-    dims, tp = workload.model, workload.tensor_parallel_size
+    dims, tp = workload.model, workload.stage_tp_sizes[pp_rank]
     def shape(parameter, expected, name):
         if tuple(parameter.shape) != expected:
             raise RuntimeError(f"hybrid {name} shape mismatch: {tuple(parameter.shape)} != {expected}")
@@ -248,7 +248,7 @@ def validate_hybrid_structure(model, workload, pp_rank):
             if tuple(attention.out_norm.weight.shape) != expected_norm:
                 raise RuntimeError("shared GDN output norm shape mismatch")
             if tuple(attention.out_proj.weight.shape) != (workload.model.hidden_size,
-                    workload.model.linear_num_value_heads * workload.model.linear_value_head_dim // workload.tensor_parallel_size):
+                    workload.model.linear_num_value_heads * workload.model.linear_value_head_dim // tp):
                 raise RuntimeError("GDN output projection shape mismatch")
         else:
             shape(attention.linear_qkv.weight, ((2 * dims.num_attention_heads + 2 * dims.num_query_groups) * dims.head_dim // tp, dims.hidden_size), "gated QKV")

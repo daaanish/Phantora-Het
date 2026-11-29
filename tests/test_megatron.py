@@ -340,6 +340,7 @@ def main(
     pipeline_stage_layers=None,
     phase_timings=False,
     trace_dir=None,
+    stage_tp=None,
 ):
     if trace_dir is not None and iterations < 4:
         raise ValueError("Tracing needs at least four iterations (iterations 2 and 3 are traced)")
@@ -361,13 +362,24 @@ def main(
     torch.distributed.init_process_group(
         world_size=world_size, rank=rank, device_id=device
     )
-    parallel_state.initialize_model_parallel(
-        tensor_model_parallel_size=tensor_parallel_size,
-        pipeline_model_parallel_size=pipeline_model_parallel_size,
-        virtual_pipeline_model_parallel_size=virtual_pipeline_model_parallel_size,
-        expert_model_parallel_size=expert_model_parallel_size,
-        create_gloo_process_groups=False,
-    )
+    topology = None
+    if stage_tp is not None:
+        # Uneven TP: per-stage TP groups (tests/uneven_tp.py). From here on tensor_parallel_size
+        # is this rank's own stage TP size.
+        from uneven_tp import Topology, initialize_uneven_model_parallel
+        topology = Topology.from_stage_tp(stage_tp, hybrid_config.data_parallel_size)
+        initialize_uneven_model_parallel(topology, create_gloo_process_groups=False)
+        tensor_parallel_size = topology.tp_size_of(rank)
+        print(f"UNEVEN_TP rank={rank} stage={topology.stage_of(rank)} tp={tensor_parallel_size} "
+              f"stage_tp={list(topology.stage_tp)} dp={topology.data_parallel_size}", flush=True)
+    else:
+        parallel_state.initialize_model_parallel(
+            tensor_model_parallel_size=tensor_parallel_size,
+            pipeline_model_parallel_size=pipeline_model_parallel_size,
+            virtual_pipeline_model_parallel_size=virtual_pipeline_model_parallel_size,
+            expert_model_parallel_size=expert_model_parallel_size,
+            create_gloo_process_groups=False,
+        )
 
     if num_moe_experts is not None:
         # Make MoE survive payload-free simulation: TE-absence shim + load-balanced
@@ -478,6 +490,11 @@ def main(
     optim = get_optimizer(model, timers=timers)
 
     pp_size = pipeline_model_parallel_size
+    uneven_schedule = {}
+    if topology is not None and pp_size > 1:
+        from uneven_tp import make_p2p_communicator
+        communicator, pg_collection = make_p2p_communicator(topology, model.config)
+        uneven_schedule = dict(p2p_communicator=communicator, pg_collection=pg_collection)
     num_microbatches = gradient_accumulation if hybrid_config is not None else (
         max(gradient_accumulation, pp_size * 4) if pp_size > 1 else gradient_accumulation
     )
@@ -554,6 +571,7 @@ def main(
                 seq_length=sequence_length,
                 micro_batch_size=micro_batch_size,
                 forward_only=False,
+                **uneven_schedule,
             )
         else:
             forward_backward_no_pipelining(
@@ -632,6 +650,9 @@ if __name__ == "__main__":
     parser.add_argument("--pipeline_stage_layers", type=str, default=None,
         help="Uneven PP: decoder layers per stage, e.g. 7,9,9,7 (PP*VPP entries, VPP-major). "
              "Default: Megatron's even split.")
+    parser.add_argument("--stage_tensor_parallel_sizes", type=str, default=None,
+        help="Uneven TP: TP size per pipeline stage, e.g. 2,1,2 (PP entries, powers of two). "
+             "World size is DP * sum. Hybrid presets only; omit --tensor_parallel_size.")
     parser.add_argument("--hidden_size", type=int, default=4096)
     parser.add_argument("--ffn_hidden_size", type=int, default=11008)
     parser.add_argument("--num_attention_heads", type=int, default=32)
@@ -673,6 +694,14 @@ if __name__ == "__main__":
         args.pipeline_stage_layers = parse_stage_layers(args.pipeline_stage_layers)
     except ValueError as exc:
         parser.error(str(exc))
+    from uneven_tp import parse_stage_tp
+    try:
+        args.stage_tensor_parallel_sizes = parse_stage_tp(args.stage_tensor_parallel_sizes)
+    except ValueError as exc:
+        parser.error(str(exc))
+    if args.stage_tensor_parallel_sizes is not None and (
+            args.hybrid_preset is None or args.virtual_pipeline_model_parallel_size is not None):
+        parser.error("--stage_tensor_parallel_sizes requires --hybrid-preset and no virtual pipeline")
     hybrid_config = None
     if args.hybrid_preset is not None:
         import sys
@@ -726,5 +755,6 @@ if __name__ == "__main__":
         pipeline_stage_layers=args.pipeline_stage_layers,
         phase_timings=args.phase_timings,
         trace_dir=args.trace_dir,
+        stage_tp=args.stage_tensor_parallel_sizes,
     )
     disable_function_tracer()

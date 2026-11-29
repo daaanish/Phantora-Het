@@ -103,7 +103,7 @@ def report(bundle):
                 raise ValueError("invalid/duplicate native rank identity")
             hosts.add(identity)
             placement_counts[identity[0]] = placement_counts.get(identity[0], 0) + 1
-            pp_rank = int(index) // (workload.tensor_parallel_size * workload.data_parallel_size)
+            pp_rank = workload.pipeline_rank(int(index))
             expected = expected_events(workload, pp_rank, iterations)
             actual = rank.get("actual", {})
             if rank.get("expected") != expected or any(type(n) is not int for n in rank.get("expected", {}).values()) or set(actual) - set(expected) or any(type(actual.get(name, 0)) is not int or actual.get(name, 0) != count for name, count in expected.items()):
