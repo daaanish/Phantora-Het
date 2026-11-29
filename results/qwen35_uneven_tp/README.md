@@ -58,6 +58,26 @@ in the order 2,1,2 then 2,2,2 then uniform. Simulated only, no real reference.
 - The 2,1,2 run again has 21 untimed keys against 14 (count from the run log; the 7 extra were
   not re-listed for this run and are assumed to be the same `ConvDType` class as at 12 layers).
 
+## Real 2-GPU check of the uneven code path (2026-11-29)
+
+The only uneven-path layout that fits gpu01's two GPUs has equal TPs: `--stage-tp 1,1`, PP 2.
+Preset `0.8b-l12` (12 layers, 9 GDN + 3 FA), MTP 1, flash, split 6,6, DP 1, context 8,192,
+MB 1, GA 8. Commit `bd25f37`. Reference: the same layout through the uniform path (QH-07af).
+Step = mean of iterations 2 to 4 of the slower rank.
+
+| Path | Run | Phantora (ms) | Real (ms) | Phantora vs real | Whole-GPU peak (MiB, GPU 0 / 1) |
+|---|---|---:|---:|---:|---|
+| uniform (`--tp 1`) | `20261123-171735-upp-l12-66-d464f137` | 2362.376 | 2757.123 | -14.3% | 21,688 / 41,402 |
+| uneven (`--stage-tp 1,1`) | `20261129-123111-utp-l12-11-bd25f378` | 2365.734 | 2750.581 | -14.0% | 22,068 / 41,402 |
+
+- On real hardware the uneven path is 6.5 ms (0.24%) faster than the uniform path; in Phantora it
+  is 3.4 ms (0.14%) slower. Both differences are small next to the 14% gap to real.
+- PyTorch peak memory is identical in both real runs (rank 0: 15,097.46 MiB, rank 1:
+  35,394.18 MiB), and whole-GPU usage matches, so the GPUs were not shared.
+- This checks the uneven-TP group setup and boundary communicator under real NCCL and CUDA with
+  the Qwen3.5 model, MTP, tied embeddings and the distributed optimizer, for equal TPs only.
+  A stage boundary between different TP sizes has still not run on real GPUs (needs 3 or more).
+
 ## Comparison with Zhuocong's predictor (24 layers, TP 2,1,2, context 8,192; 2026-11-28)
 
 His predictor (`dp_1f1b.calculate_3d_iteration_time_from_plan`, Pro6000 profiles, 8 microbatches,

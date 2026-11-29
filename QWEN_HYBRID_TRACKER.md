@@ -795,6 +795,12 @@ have been produced. Peak simulation memory remains unvalidated.
   8,8,8, DP 1, context 8,192 (gpu01, `9541bc0`, simulated only): uniform path 1470.006 ms;
   uneven path TP 2,2,2 1473.428 ms (+0.23%); uneven TP 2,1,2 (5 GPUs) 1504.645 ms (+2.12% over
   2,2,2). Rows added to `results/qwen35_uneven_tp/`.
+- 2026-11-29: Uneven-TP code path on real hardware, equal TPs (`--stage-tp 1,1`, PP 2 split 6,6,
+  `0.8b-l12` 12 layers (9 GDN + 3 FA), MTP 1, flash, DP 1, context 8,192, gpu01, `bd25f37`):
+  real 2750.581 ms, Phantora 2365.734 ms (-14.0%); uniform path for the same layout (QH-07af)
+  real 2757.123 ms, Phantora 2362.376 ms (-14.3%). A boundary between different TP sizes has
+  not run on real GPUs. Also compared TP 2,1,2 (24 layers) with Zhuocong's predictor: 1177.8 ms
+  against Phantora 1504.6 ms, the gap being the last stage. `results/qwen35_uneven_tp/README.md`.
 
 ## Sources
 
