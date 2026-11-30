@@ -129,7 +129,8 @@ belongs to (GDN-specific, shared Megatron attention, cross-entropy, optimizer,
 
 - Qwen3.5-0.8B text preset: 24 layers (18 GDN, 6 unfused full attention), hidden 1024, BF16.
 - TP 2, DP 1, PP 1, microbatch 1, gradient accumulation 8, 4 iterations.
-- Times are the mean over iterations 1–3 of the slower rank's step time.
+- Times are the mean over iterations 1–3 (counted from 0; later READMEs call these iterations
+  2–4) of the slower rank's step time.
 - Phantora: CPU time ignored, CUPTI kernel timings measured on one Blackwell, fixed 271.916 Gbit/s loopback rate, QH-07c native build.
 - The 128 real time is the original QH-03a run; a rerun in the same sweep gave 902.0 ms.
 

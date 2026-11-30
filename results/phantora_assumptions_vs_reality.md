@@ -28,7 +28,7 @@ Evidence rows are in `Phantora-Het/QWEN_HYBRID_TRACKER.md` under the IDs given.
 | A10 | The simulated process runs the same code path as the real one | Original | Megatron's compiled regions run as separate ops in simulation (6 ms of fused kernels in real); workers also advertise an sm_86 GPU | Open; effect small here |
 | A11 | Preparing input data inside the timed step is free | Test harness, original and fork | 163 ms stall at the start of every real step | Fixed in the harness (prefetch) |
 | A12 | One measured bandwidth describes all collectives | Fork's setup | All-reduce within about 50 ms of real | Acceptable at this size |
-| A13 | Simulated GPU memory behaves like real GPU memory | Original | Peak not validated (78.7 GiB simulated vs 95.6 GiB device-level at seq 16384); it did reproduce the real out-of-memory failure at 32768 | Unvalidated |
+| A13 | Simulated GPU memory behaves like real GPU memory | Original | Peak not validated (78.7 GiB simulated vs 95.6 GiB device-level at seq 16384); it did reproduce the real out-of-memory failure at 32768. With flash, 16 layers at 32768 ran out of simulated memory where real fits (89.4 GiB) | Unvalidated; can err in either direction |
 | A14 | The flash-attention backward can be profiled through SDPA without the grouped-KV flag | Original (`tests/perfdb/bench.py`, `SDPABackward`) | Flash backward with 4 Q / 1 KV head timed via the math fallback: 21.5 ms vs 2.0 ms real per call, +1,204 ms per step at seq 8192 (replay 25% above real) | Fixed in the fork (QH-07ab, 6f881ca): flash forced, `enable_gqa` inferred from head counts; replay 3,307.2 → 2,220.7 ms (+25.0% → −16.1% vs real) |
 | A15 | Every profiled iteration is recorded, so dividing the captured kernel time by the requested iteration count is safe | Original (`tests/perfdb/bench.py` `time_kernel`) | 8 of 38 profile sessions (2026-11-22/23) recorded 4 of 5 iterations: every bench.py key 0.80x (fused GDN keys from another script unaffected); 11 sweep points 4–9 points too low vs real | Fixed in the fork (c98260c); all 38 sessions re-timed, affected points corrected (QH-07ad) |
 
@@ -171,6 +171,14 @@ device-level real peak. One point in its favor: with the real 97,887 MiB
 limit the simulation failed at seq 32768 with the same allocation request and
 fragmentation as the real run (16 GiB requested, 64.7 GiB allocated, 23.9 GiB
 reserved). Evidence: QH-07q.
+
+Added 2026-11-23 (QH-07ac): the opposite error also occurs. Qwen3.5-0.8B first 16 layers
+(`0.8b-l16`), MTP 1, flash, TP 2, seq 32768: the real run fits (89.4 GiB device-level peak, with
+expandable segments), the simulation runs out of memory at the same 97,887 MiB limit (15.16 GiB
+request with 15.8 GiB reserved but unallocated); it replays with 131,072 MiB. So simulated
+memory can be below the real peak (seq 16384, unfused) or refuse a configuration that really
+fits. The simulated out-of-memory results for 24 layers, TP 1, PP 4 and PP 8 at seq 32768
+(QH-07ae, `qwen35_32k_multi_gpu/`) are therefore unverified.
 
 ### A14. Flash backward profiled without grouped KV
 

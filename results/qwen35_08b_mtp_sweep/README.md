@@ -66,3 +66,10 @@ weight) at the reset after iteration 1:
 i.e. a parameter in that bucket group got no gradient in the first iteration. Real and
 simulation fail identically, so it is a model/harness issue under PP + MTP, not a simulator
 error. Cause not yet found; PP results with MTP are missing until it is fixed.
+
+**Fixed 2026-11-23 (`b8bd065`, QH-07ae).** Cause: Megatron Core 0.16.0 allocates an
+`output_layer.weight` on a last stage that owns MTP but not the input embedding; with tied
+embeddings it never gets a gradient. The harness now drops it before DDP. These two unfused points
+were not rerun; the same configurations with flash attention (Qwen3.5-0.8B first 4 layers, MTP 1,
+TP 1 × DP 1 × PP 2, context 8,192) are in `../qwen35_32k_multi_gpu/` (even, −14.75%) and
+`../qwen35_uneven_pp/` (1,3: −14.69%; 3,1: −14.99%).

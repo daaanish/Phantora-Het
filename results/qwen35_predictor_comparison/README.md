@@ -196,9 +196,12 @@ Checked on gpu01 the same day ([`../qwen35_fused_cross_entropy/README.md`](../qw
   `mul_` and `sum` match within 1%, and `sub_` and `max` (129.5 ms per step) are not charged at
   all. Roughly 70 ms per microbatch real against his 14.4 ms fused.
 
+- Transformer Engine's fused loss itself, run for real on gpu01 from its two vendored source
+  files (`run.sh --te-ce`): 59.6 ms per microbatch less real time than the unfused loss.
+
 So the gap is between two different loss implementations, each tool being roughly consistent
 with the code it describes. The real TP 2, PP 1 rows below compare the predictor against runs
-that used the unfused loss; a like-for-like test needs the Transformer Engine loss on our side.
+that used the unfused loss; the like-for-like row with the Transformer Engine loss is added there.
 
 ### Splitting the gap: inputs vs schedule model (2026-11-29)
 
@@ -319,6 +322,20 @@ DP 1, PP 1, micro-batch 1, 8 microbatches, on gpu01's two GPUs
 | 8,192 | 2651.774 | 2220.720 | -16.3% | 1940.343 | -26.8% |
 | 16,384 | 5716.638 | 4829.553 | -15.5% | 4014.374 | -29.8% |
 | 24,576 | 9405.486 | 8703.209 | -7.5% | no profile at this length | |
+
+Like-for-like row (2026-11-30, `../qwen35_fused_cross_entropy/README.md`): at context 8,192 the
+same configuration with Transformer Engine's fused loss, the loss his profile timed, runs at
+2,150.620 ms real (mean of 2 runs; unfused today 2,627.354 ms, mean of 3).
+
+| Context 8,192, TP 2 x DP 1 x PP 1 | Step (ms) | vs real with the same loss |
+|---|---:|---:|
+| Real, Transformer Engine fused loss | 2,150.620 | |
+| Predictor (profile taken with that loss) | 1,940.343 | -9.8% |
+| Real, unfused loss | 2,627.354 | |
+| Phantora (simulates the unfused loss) | 2,224.083 | -15.3% |
+
+Each tool is compared with the real run of the loss it describes. Phantora has no number for
+the Transformer Engine loss yet, and the predictor excludes the optimizer step.
 
 Predictor column added 2026-11-30, run locally (recipe above: `gpu-ip` `main` `76646fc`, one
 stage holding layer entries 0-26 at TP 2, one 2-GPU Pro6000 node, his profiles for 8,192 and

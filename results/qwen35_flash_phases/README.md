@@ -4,7 +4,8 @@ Where in the training step Phantora's gap to real training sits. Megatron's own 
 (`test_megatron.py --phase_timings`, the same timers as vanilla Phantora's Llama/GPT phase study) on
 five QH-07ac points, in separate passes from the headline timing (`run.sh --phases`: `phases-sim`,
 `phases-real`). Data: [`phases_phantora_vs_real.csv`](phases_phantora_vs_real.csv), slowest rank, ms
-per step, iterations 1–3.
+per step, iterations 1–3 counted from 0 (the same three steps other READMEs call iterations 2–4;
+iteration 0 is excluded).
 
 ## Conditions
 

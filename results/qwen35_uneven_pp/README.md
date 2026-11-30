@@ -28,7 +28,7 @@ Qwen3.5's 3:1 pattern puts full attention (FA) at layers 3, 7, 11; the rest are 
   stages, gradient sync, optimizer), mean of iterations 2–4 of the slowest rank. Not per stage.
 - DB chain: starts from the QH-07ae fix test's `db/` (fresh, A15-fixed profiles), each run from
   the previous run's `db/` (CSV `base_db`). Each run profiled 19–25 keys on GPU 0 and added 6–12:
-  Adam `_foreach_*` keys on the new per-stage parameter lists (A14). The same 13 known untimed
+  Adam `_foreach_*` keys on the new per-stage parameter lists (tracker ledger A14, not A14 of the assumptions file). The same 13 known untimed
   keys stay missing in every replay.
 - Coverage: every rank matched its stage's expected events; status `valid` false only for the
   usual unmapped-operation list.

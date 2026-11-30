@@ -14,6 +14,9 @@ Data: [`attribute_unfused_tp2_seq8192_rank0.csv`](attribute_unfused_tp2_seq8192_
 
 ## Summary
 
+- **Transformer Engine's fused cross-entropy, the loss his profile timed, was run for real
+  (section below): 2,150.6 ms against 2,627.4 ms unfused, 59.6 ms per microbatch less.** That
+  is the loss-code difference behind the predictor gap, now measured.
 - Megatron's **native** fused cross-entropy (`--fused-ce`) saves 37 ms per step on real GPUs
   (-1.4%). It is not the Transformer Engine implementation his profile used, which is not
   installed on gpu01, and it does not reproduce the saving his profile implies (about 40 ms per
@@ -50,6 +53,41 @@ Per microbatch the real saving is 4.7 ms. The same configuration measured 2,651.
 and 2,220.720 ms replay on 2026-11-22 (`results/qwen35_flash_sweep`); the real step is 1.4%
 lower today, which is the size of the fusion effect, so the real saving from one run per cell
 is not well separated from run-to-run variation.
+
+## Transformer Engine fused loss, real (added 2026-11-30, commit `edb8e7e`)
+
+His loss itself, run on gpu01. Transformer Engine's fused cross-entropy is two pure-Python
+source files with Triton kernels, so nothing was installed: the two files from the
+`transformer_engine` 2.9.0 wheel are vendored unmodified in `tests/third_party/te_cross_entropy`
+and `run.sh --te-ce` (`test_megatron.py --te_cross_entropy`) routes Megatron's own
+`cross_entropy_fusion_impl = "te"` branch to them. Megatron still sees Transformer Engine as
+absent, so only the loss changes. Real stages only; Phantora cannot run the Triton kernels.
+Which Transformer Engine version ult-trainer's container ships is not known.
+
+Same configuration and conditions as above, real runs alternated, warm compile cache:
+
+| Loss | Run | Real (ms) | Iterations 2, 3, 4 (ms, slower rank) | Peak memory per GPU (MiB) |
+|---|---|---:|---|---:|
+| Transformer Engine fused | `20261130-155158-tece-24-te-a-edb8e7e1` | 2,150.058 | 2,148.800, 2,151.052, 2,150.323 | 28,794 |
+| unfused | `20261130-155234-tece-24-unfused-b-edb8e7e1` | 2,630.153 | 2,627.043, 2,630.209, 2,633.207 | 36,310 |
+| Transformer Engine fused | `20261130-155311-tece-24-te-b-edb8e7e1` | 2,151.181 | 2,148.358, 2,151.565, 2,153.619 | 28,794 |
+| unfused | `20261130-155347-tece-24-unfused-c-edb8e7e1` | 2,636.952 | 2,632.975, 2,637.363, 2,640.517 | 36,310 |
+
+| | Real (ms) |
+|---|---:|
+| unfused, mean of 3 runs today (2,614.958; 2,630.153; 2,636.952) | 2,627.354 |
+| Transformer Engine fused, mean of 2 runs | 2,150.620 |
+| Difference | -476.735 (-18.1%), 59.6 ms per microbatch |
+
+- The Transformer Engine loss removes 59.6 ms per microbatch of real time and 7.5 GiB of peak
+  memory per GPU. This is the saving his profile implies and Megatron's native fusion does not
+  give (4.7 ms per microbatch).
+- It agrees with the per-operation estimate below (unfused loss roughly 70 ms per microbatch,
+  his profile 14.4 ms for the fused one).
+- Repeats: the two fused runs differ by 1.1 ms; the three unfused runs span 22 ms.
+- Against these real runs: his predictor gives 1,940.343 ms, -9.8% vs real with his loss.
+  Phantora's 2,224.083 ms simulates the unfused loss: -15.3% vs real unfused. Phantora has no
+  number for the Transformer Engine loss yet.
 
 ## What the unfused loss costs on the real GPU
 
@@ -88,8 +126,7 @@ timing of the loss region.
 
 ## Not done
 
-- Transformer Engine fused loss on gpu01 (not installed). Needed to run the same loss code as
-  his profile, real, and to give Phantora a timing for it.
-- A way for Phantora to charge a fused loss (it would need to be profiled as one fused
-  operation, as the GDN kernels are).
-- Repeats to bound real run-to-run variation.
+- A way for Phantora to charge the Transformer Engine loss (it would need to be profiled as
+  fused operations, as the GDN kernels are). Until then Phantora can only simulate the unfused
+  loss.
+- Other context lengths and the pipeline configurations with the Transformer Engine loss.
