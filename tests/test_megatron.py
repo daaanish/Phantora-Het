@@ -342,6 +342,7 @@ def main(
     trace_dir=None,
     stage_tp=None,
     overlap_p2p=False,
+    fused_cross_entropy=False,
 ):
     if trace_dir is not None and iterations < 4:
         raise ValueError("Tracing needs at least four iterations (iterations 2 and 3 are traced)")
@@ -490,6 +491,16 @@ def main(
             model_chunk.config.timers = timers
     optim = get_optimizer(model, timers=timers)
 
+    if fused_cross_entropy:
+        # Megatron's own fused vocabulary-parallel cross-entropy (fusions/fused_cross_entropy.py,
+        # torch.compile'd) instead of the default unfused one. ult-trainer's Qwen3.5 recipe uses
+        # cross_entropy_loss_fusion=True with the Transformer Engine implementation, which this
+        # environment does not have; "native" is the closest available. Read at loss time.
+        for model_chunk in iter_model_chunks(model):
+            model_chunk.config.cross_entropy_loss_fusion = True
+            model_chunk.config.cross_entropy_fusion_impl = "native"
+        if torch.distributed.get_rank() == 0:
+            print("[Phantora] cross-entropy: fused (cross_entropy_loss_fusion=True, impl native)", flush=True)
     pp_size = pipeline_model_parallel_size
     pipelining_without_interleaving = forward_backward_pipelining_without_interleaving
     if overlap_p2p:
@@ -653,6 +664,8 @@ if __name__ == "__main__":
         help="Write torch.profiler traces of iterations 2 (CUDA only) and 3 (CPU+CUDA, shapes) per rank; slows those steps.")
     parser.add_argument("--phase_timings", action="store_true",
         help="Megatron phase timers (excluding iteration 0); synchronizes CUDA, so run as a separate pass.")
+    parser.add_argument("--fused_cross_entropy", action="store_true",
+        help="Use Megatron's native fused cross-entropy (cross_entropy_loss_fusion=True) instead of the unfused default.")
     parser.add_argument("--overlap_p2p", action="store_true",
         help="Overlap pipeline P2P with backward compute in the 1F1B schedule (overlap_p2p_comm=True, "
              "batch_p2p_comm=False; tests/p2p_overlap.py). Needs PP > 1 and no virtual pipeline.")
@@ -775,5 +788,6 @@ if __name__ == "__main__":
         trace_dir=args.trace_dir,
         stage_tp=args.stage_tensor_parallel_sizes,
         overlap_p2p=args.overlap_p2p,
+        fused_cross_entropy=args.fused_cross_entropy,
     )
     disable_function_tracer()
