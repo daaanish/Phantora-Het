@@ -52,7 +52,8 @@ tests/docker/megatron/gpu01/run.sh <name> --preset 0.8b --seq 8192 --base-db <db
 - `--stages`: any of `discovery,profile,replay,real` (default `discovery,profile,replay`).
 - `--mtp N`: train N multi-token-prediction layers; applies to the simulated and the real
   stages alike. Default (since 2026-11-22; MTP is part of the target): the preset's own
-  depth, 1 for `0.8b`, `0.8b-l4` and `9b` as in the released checkpoints, 0 for `debug`. `--mtp 0` turns it off. Every run before 2026-11-22 except
+  depth, 1 for `0.8b`, every reduced-depth `0.8b-l*` preset and `9b` as in the released
+  checkpoints, 0 for `debug`. `--mtp 0` turns it off. Every run before 2026-11-22 except
   QH-07w used 0, so to reproduce those pass `--mtp 0`.
 - `--phases`: after the chosen stages, run two extra passes with Megatron's phase timers
   (`test_megatron.py --phase_timings`, the same timers as vanilla's Llama/GPT phase study):
@@ -82,6 +83,24 @@ tests/docker/megatron/gpu01/run.sh <name> --preset 0.8b --seq 8192 --base-db <db
   DP × sum of the entries. The 0.8B presets tie embeddings, so the first and last entry must be
   equal (smallest uneven case: PP 3, `2,1,2`, 5 GPUs). That exceeds gpu01's two GPUs, so only
   the simulated stages can run. Mechanism and limits: `docs/uneven_tp_ult_trainer.md`.
+- `--overlap-p2p` (added 2026-11-29): overlap pipeline P2P with backward compute in the 1F1B
+  schedule (Zhuocong's `overlap_p2p_comm`, `tests/p2p_overlap.py`). Needs `--pp` > 1. It also
+  turns batched P2P off, so on the `--tp` path "on vs off" changes batching as well; on the
+  `--stage-tp` path only overlap changes. Do not combine with `--phases` for timed runs.
+  `config.json` records `overlap_p2p_comm` and `batch_p2p_comm`. See `docs/overlap_p2p.md`.
+- Loss implementation (added 2026-11-30; default unchanged: Megatron's unfused
+  vocabulary-parallel cross-entropy, as in every earlier run):
+  - `--te-ce`: Transformer Engine's fused cross-entropy, the loss ult-trainer trains with and
+    Zhuocong's predictor profile times. Source vendored in `tests/third_party/te_cross_entropy`
+    (2.9.0); real runs execute its Triton kernels, simulated runs charge one fused event per
+    loss call and direction, profiled in the `profile` stage like the GDN kernels. About 60 ms
+    per microbatch faster than unfused at 24 layers, TP 2, context 8,192.
+  - `--fused-ce`: Megatron's own `native` fused cross-entropy. Real runs only gain about 5 ms
+    per microbatch, and the simulation shows no change (it is `torch.compile`d code). Kept for
+    reference; prefer `--te-ce` when comparing with the predictor.
+  - The two are alternatives. `config.json` records `cross_entropy_loss_fusion`,
+    `cross_entropy_fusion_impl` and `te_cross_entropy`. Results:
+    `results/qwen35_fused_cross_entropy/README.md`.
 - `--dp N` (default 1, as in every run before it was added): data-parallel replicas.
   GPUs = TP × PP × DP; gpu01's two GPUs allow a real run for TP 2, TP 1 PP 2 or TP 1 DP 2.
   Simulated stages accept any world size (all ranks on one simulated host at the measured
@@ -112,6 +131,8 @@ setsid nohup tests/docker/megatron/gpu01/run.sh <name> ... > ~/Phantora/runs/<na
 | `profile` | GPU 0 | times the missing keys (fused GDN keys with `gdn_profile.py`, `exp_out` separately, the rest with `bench.py`), copies the base DB to `db/` and appends every positive new timing |
 | `replay` | no GPU | simulates again with `db/` (or `--base-db` if there was no profile stage); this is the Phantora step time |
 | `real` | GPUs 0 and 1 | one real training run with the same configuration |
+| `phases-sim`, `phases-real` | no GPU / GPUs 0 and 1 | extra replay and real passes with Megatron's phase timers (`--phases`); never the headline numbers |
+| `trace-real` | GPUs 0 and 1 | extra real run with `torch.profiler` traces for `attribute.py` |
 
 GPU stages wait until the GPUs are idle (no process, ≤16 MiB, 0% utilization),
 checking once a minute for up to 8 hours.
@@ -198,4 +219,5 @@ add a column or row when the method changes.
 | `phases.py` | phase timers from `HYBRID_PHASES` lines (phase passes) |
 | `events_agg.py` | debug simulator log to per-event table |
 | `verify_torch.py` | checks the container uses the build's torch |
+| `reprofile_sessions.sh`, `reprofile_compare.py` | re-time every key earlier profile sessions measured, with an old and the current `bench.py`, and flag sessions with short captures (A15) |
 | `netconfig.toml` | gpu01 network calibration (271.916 Gbit/s loopback) |

@@ -1,6 +1,8 @@
 # Qwen hybrid training simulation: plan and evidence
 
-Last updated: 2026-11-22 (America/Indiana/Indianapolis).
+Last updated: 2026-11-30 (America/Indiana/Indianapolis); overlapped P2P port and the
+predictor-gap study (loss implementation) added below. Latest numbered result: QH-07af,
+2026-11-23; work since then is recorded by date in the decision log and in the results folders.
 
 ## Objective and current position
 
@@ -10,6 +12,93 @@ actual fused GDN kernel measurements. Changed from Qwen3.5-9B on 2026-11-22 at
 the user's request; 9B is out of scope. Any 9B result recorded anywhere must
 say "9B" explicitly; an unlabeled result means 0.8B. Add a clearly labeled
 dense Next-style adaptation after the Qwen3.5 milestone is validated.
+
+### Status as of 2026-11-23 (QH-07af)
+
+Code: branch `qwen-hybrid-layout` of `daaanish/Phantora-Het`; last code change `b8bd065`
+(MTP + PP fix), later commits are records only. The `pytorch` submodule pins
+`daaanish/pytorch` `4b9e62de` (branch `2.9.1-phantora-layout`, adds strides to the tracer).
+Every gpu01 run since 2026-11-17 goes through `tests/docker/megatron/gpu01/run.sh`
+([README](tests/docker/megatron/gpu01/README.md)).
+
+Workload in force: Qwen3.5-0.8B text decoder, preset `0.8b` = 24 layers (18 GDN + 6 gated full
+attention) plus its 1 MTP layer (run.sh default since 2026-11-22), flash attention
+(`FlashCoreAttention`, since QH-07ab), BF16, synthetic data, MB 1, GA 8. Reduced-depth presets
+`0.8b-l4/l8/l12/l16` are the first 4/8/12/16 layers (3+1, 6+2, 9+3, 12+4), same shapes and MTP
+layer; they are fixtures, not released checkpoints.
+
+Phantora vs real on gpu01 (2 RTX PRO 6000 Blackwell Max-Q), replay ignores CPU time, step = mean
+of iterations 2–4 of the slowest rank:
+
+| Configuration (all Qwen3.5-0.8B, flash) | Context length | Phantora vs real | Source |
+|---|---:|---:|---|
+| `0.8b` 24 layers, MTP 1, TP 2 × DP 1 × PP 1 | 8,192 / 16,384 / 24,576 | −16.3% / −15.5% / −7.5% | QH-07ac (A15-corrected) |
+| `0.8b` 24 layers, MTP 1, TP 2 × DP 1 × PP 1 | 1,024 / 4,096 | −65.3% / −23.0% (host-bound) | QH-07ac (A15-corrected) |
+| `0.8b-l12` 12 layers (9 GDN + 3 FA), MTP 1, TP 2 × DP 1 × PP 1 | 32,768 | −7.9% | QH-07ae (fresh DB) |
+| `0.8b-l12` 12 layers (9 GDN + 3 FA), MTP 1, TP 1 × DP 1 × PP 2, 7 splits | 8,192 | −14.2% to −15.2% | QH-07af |
+| `0.8b-l4` 4 layers (3 GDN + 1 FA), MTP 1, TP 1 × DP 1 × PP 2, 3 splits | 8,192 | −14.7% to −15.0% | QH-07ae/af |
+| `0.8b` 24 layers, no MTP, TP 1 × DP 1 and DP 2 × PP 1 | 8,192 | −17.4% / −16.9% | QH-07z-24 |
+
+24 layers at 32,768 do not fit on gpu01, so 4- and 8-GPU numbers at that length (QH-07ae/af) are
+predictions with no real reference. The QH-08 gate (≤ 10% per matched case) is met by the
+24-layer model only at 24,576 (and by 8–16 layers at 24,576–32,768); it is not met at 8,192–16,384
+at any depth. Strict status is `valid: false` in every run: 13–14 known untimed keys and the
+unmapped-operation list remain.
+
+Open, in order: attribute the last-stage forward under-charge (−22.6%, QH-07af) per op with
+`attribute.py`; map the optimizer `_foreach_*` ops and `copy_` (assumption A5 in
+`results/phantora_assumptions_vs_reality.md`); check the pre-2026-11-22 base-DB keys found low in
+the A15 re-profile (decision log, 2026-11-23); host time (A1) for short contexts. Docker build
+remains unverified; all evidence is from Apptainer on gpu01.
+
+Since QH-07af (2026-11-28 to 2026-11-30, details in the decision log):
+
+- Uneven TP per pipeline stage (`--stage-tp`), `results/qwen35_uneven_tp/`.
+- Overlapped pipeline P2P for 1F1B (`--overlap-p2p`), ported from Zhuocong's Megatron change.
+  Runs correctly real and simulated; its effect on one host is under 0.3% of the step and
+  inside real-run noise. `docs/overlap_p2p.md`, `results/qwen35_overlap_p2p/`.
+- Phantora vs Zhuocong's predictor. The 21.7% gap on TP 2,1,2 was the loss: his profile times
+  Transformer Engine's fused cross-entropy, every run here used Megatron's unfused loss. With
+  that loss in the harness and simulated (`--te-ce`), the two agree within 0.5% on TP 2,1,2
+  (1,171.360 vs 1,177.765 ms) and Phantora is -12.0% vs real at 24 layers, MTP 1, context 8,192,
+  TP 2 x DP 1 x PP 1 (predictor -9.7%). `results/qwen35_predictor_comparison/`,
+  `results/qwen35_fused_cross_entropy/`.
+- **Two loss implementations now exist.** Every row in the table above and every earlier result
+  used the unfused loss. `--te-ce` is opt-in; which one is the default workload is undecided.
+- Measured, not yet fixed: the unfused loss's `sub_` and `max` over the logits are not charged
+  (129.5 ms per step real at 24 layers TP 2 context 8,192, 4.9% of the step).
+
+Results by study (each folder has a README and CSVs with run directories and commits):
+
+| Folder under `results/` | Rows | Condition |
+|---|---|---|
+| `qwen35_08b_sequence_sweep/` | QH-07j–v | no MTP, unfused attention; prefetch and layout fixes as added columns |
+| `qwen35_pipeline_parallel/` | QH-07x | no MTP, unfused; even and 1,3 PP 2 |
+| `qwen35_multi_gpu_pp/` | QH-07y | no MTP, unfused; 4 and 8 simulated GPUs |
+| `qwen35_data_parallel/` | QH-07z, z-fresh, z-24 | no MTP; unfused, then flash |
+| `qwen35_08b_mtp_sweep/` | QH-07aa | MTP 1, unfused |
+| `qwen35_flash_attention/` | QH-07ab | MTP 1, unfused vs flash, A14 profiler fix |
+| `qwen35_flash_sweep/` | QH-07ac | MTP 1, flash; depths 4–24, context 1k–32k |
+| `qwen35_flash_phases/` | QH-07ad | MTP 1, flash; Megatron phase timers |
+| `qwen35_32k_multi_gpu/` | QH-07ae | flash, context 32,768; 4 and 8 simulated GPUs; MTP + PP fix |
+| `qwen35_uneven_pp/` | QH-07af | MTP 1, flash; uneven PP splits, per-stage timers |
+| `qwen35_uneven_tp/` | 2026-11-28/29 | MTP 1, flash; a TP size per pipeline stage |
+| `qwen35_overlap_p2p/` | 2026-11-29 | MTP 1, flash; overlapped vs blocking pipeline P2P, real and simulated |
+| `qwen35_predictor_comparison/` | 2026-11-28 to 30 | Phantora vs Zhuocong's predictor, every configuration both ran |
+| `qwen35_fused_cross_entropy/` | 2026-11-30 | MTP 1, flash; unfused, Megatron-native fused and Transformer Engine fused loss |
+| `phantora_assumptions_vs_reality.md` | A1–A15 | simulator assumptions found to differ from reality |
+| `depth_sweep_comparison/` | — | earlier Llama/GPT depth sweep and SimAI comparison (not Qwen) |
+
+Two numbering schemes exist: A1–A15 in `results/phantora_assumptions_vs_reality.md` (simulator
+assumptions vs reality) and A01–A44 in the ledger below (project assumptions). They are
+unrelated; results files say "tracker ledger" when they mean the second.
+
+### Earlier position notes (2026-11-14 to 2026-11-16)
+
+Kept as written. They describe the state before the gpu01 workflow, the `cat`/`contiguous`
+handlers (QH-07u), MTP and flash attention; where they conflict with the status above, the
+status above holds (for example the work is now published on `origin/qwen-hybrid-layout`, and
+the first items of the "next executable task" were done in QH-07u).
 
 **Current phase:** QH-02 passed on `gpu01` via Apptainer. Real QH-03/03a
 training smokes passed with the CUDA 12.8 assembler override. QH-07a Phantora
@@ -59,7 +148,10 @@ in small reviewed batches. Preserve user changes and existing runtime defaults.
   this actual publication evidence; it does not change the implementation revision.
 - Pre-existing untracked file: `AGENTS.md`; leave it intact.
 - Patched PyTorch gitlink: `bbb19f8c856fcf8d7c60267fecb976b4749e2cff`, branch
-  `2.9.1-phantora`; submodule is not initialized locally.
+  `2.9.1-phantora`; submodule is not initialized locally. Since e37105b (2026-11-17) the
+  gitlink is `4b9e62deb5e17fd4a60519b370af61d2860a92bc` on `daaanish/pytorch`, branch
+  `2.9.1-phantora-layout` (bbb19f8c plus traced strides); builds still report `bbb19f8c` as
+  `git_version` for the provenance checks.
 - Official Qwen3.5-9B config revision: `c202236235762e1c871ad0ccb60c8ee5ba337b9a`,
   resolved through the official Hugging Face model API; no weights downloaded.
 - Reviewed upstream source revisions: Megatron Core tag `core_v0.16.0` resolves to
@@ -140,7 +232,7 @@ The four evidence columns are independent; implementation does not imply validat
 | QH-07w | Opt-in Qwen3.5 MTP layer (`--mtp-layers`, `run.sh --mtp`); QH-03a | Parent | implemented (c8da175): Megatron `MultiTokenPredictionBlock` with Qwen RMSNorm enorm/hnorm/final norm, `eh_proj` 2h→h, one gated full-attention + SwiGLU layer, shared tied LM head; default 0 leaves every earlier configuration unchanged | 72 hybrid CPU tests pass in the gpu01 image (68 at HEAD 9383f7c + 4 MTP tests) | passed: both ranks build 24 decoder layers + MTP layer and pass the structure check; no-MTP control reproduces QH-07u (2,651.727 ms) | 24L seq 8192: real 3,795.7 vs replay 3,300.1 ms (−13.1%; MTP cost real +764.9, Phantora +648.4 = 84.8%); 4L seq 24576: 7,539.3 vs 7,054.1 (−6.4%; +3,453.1 vs +3,210.5 = 93.0%); 24L seq 16384 OOM in real and simulation; 15 keys missing (14 known + `eh_proj` no-op cast) | Both ranks build the MTP block and pass the structure check; real and replay complete; MTP cost is recorded as new columns next to the no-MTP numbers |
 | QH-07x | Pipeline parallelism, even and uneven, in the gpu01 workflow (`run.sh --pp`, `--stage-layers`); uneven-PP harness (`pipeline_split.py`, `--pipeline_stage_layers`) | Parent + side session | implemented (94d484a harness, 2b7f44f gpu01 workflow): TP*PP ranks, coverage plan per PP rank (`pp_rank = rank // TP`), Megatron `pipeline_model_parallel_layout` for uneven splits | unit tests `test_pipeline_split`, `test_qwen_hybrid_config` pass (local); `simulate.py --dry-run` plans checked | passed: per-rank GDN event counts match each stage (even 64/32, split 1,3 32/64); real runs build layers [0,1]|[2,3] and [0]|[1,2,3] | 0.8b-l4 seq 8192 TP1 PP2: even real 1,564.740 vs replay 1,380.871 ms (−11.75%); split 1,3 real 1,641.614 vs 1,449.087 (−11.73%); uneven−even real +76.9, Phantora +68.2 (88.7%) | Even and uneven PP=2 complete discovery, profile, replay and real; results in `results/qwen35_pipeline_parallel/` |
 | QH-07y | 4 and 8 simulated GPUs from one-GPU profiles (TP ≤ 2 for 0.8B, so PP 4/8); QH-07x | Parent | no code change for the runs (commit 1f070b9); afterwards `run.sh --dp` (0845d55) and `metrics.py` raw_decode fix for interleaved rank output | `--dp` dry-run plans checked (TP2 DP2 PP2: ranks 0–3 stage 0, 4–7 stage 1); 18 config/split tests pass | passed: 8 runs, every rank matches its stage's events; controls reproduce QH-07x (1,380.875) and QH-07u (2,651.727) | Phantora only (gpu01 has 2 GPUs). seq 8192: 4L TP1PP4 1,316.6, TP2PP2 720.1, TP2PP4 678.8; 24L TP2PP2 1,689.1, TP2PP4 1,278.7, TP1PP8 1,859.9 ms. New keys were only Adam `_foreach_*` tensor lists (12–33 per run, 11–12 s on GPU 0, 0.2–0.5% of step) | Results in `results/qwen35_multi_gpu_pp/`; accuracy above 2 GPUs unverified without a larger machine |
-| QH-07aa | Full-target sweep: Qwen3.5-0.8B with MTP and every fix (cat/contiguous handlers + traced layouts, prefetch); QH-07u/w/x/y | Parent | no code change (commit feb78357, `--mtp 1` explicit) | n/a | 10 of 12 points complete; controls reproduce QH-07w replay exactly (3,300.120; 7,054.083) | real vs Phantora, MTP on: 24L TP2 seq 1024/4096/8192/12288: −65.9/−17.7/−12.6/−11.7% (12288 A15-corrected 2026-11-23, was −20.4%); 4L TP2 seq 1024/4096/8192/16384/24576: −42.9/−19.8/−14.7/−11.5/−6.5%; 4L TP1 DP2 seq 8192 −12.9%. PP2 (even and 1,3) FAILED in real and simulation: Megatron `param_and_grad_buffer.py:206` grad-ready-count assertion on the last stage | Results in `results/qwen35_08b_mtp_sweep/`; PP + MTP failure open. 2026-11-23: fixed in b8bd065 (QH-07ae); even PP2 + MTP verified on real GPUs (4L seq 8192 −14.75%); the 1,3 split with MTP not yet rerun |
+| QH-07aa | Full-target sweep: Qwen3.5-0.8B with MTP and every fix (cat/contiguous handlers + traced layouts, prefetch); QH-07u/w/x/y | Parent | no code change (commit feb78357, `--mtp 1` explicit) | n/a | 10 of 12 points complete; controls reproduce QH-07w replay exactly (3,300.120; 7,054.083) | real vs Phantora, MTP on: 24L TP2 seq 1024/4096/8192/12288: −65.9/−17.7/−12.6/−11.7% (12288 A15-corrected 2026-11-23, was −20.4%); 4L TP2 seq 1024/4096/8192/16384/24576: −42.9/−19.8/−14.7/−11.5/−6.5%; 4L TP1 DP2 seq 8192 −12.9%. PP2 (even and 1,3) FAILED in real and simulation: Megatron `param_and_grad_buffer.py:206` grad-ready-count assertion on the last stage | Results in `results/qwen35_08b_mtp_sweep/`; PP + MTP failure open. 2026-11-23: fixed in b8bd065 (QH-07ae); even PP2 + MTP verified on real GPUs (4L seq 8192 −14.75%); the 1,3 split with MTP not yet rerun (done in QH-07af: −14.69%) |
 | QH-07ab | Flash attention always: `FlashCoreAttention` (PyTorch SDPA flash, native GQA, implicit causal mask) in full-attention and MTP layers; no mask tensor; A14 profiler fix; QH-07aa | Parent | implemented (104a9ae flash, 6f881ca bench.py fix) | 74 hybrid CPU tests pass; GPU equivalence vs FP32 reference 2–3e-3 | passed: both flash handlers match torch 2.9.1; simulated sm_86 accepts forced flash | 24L TP2 seq 8192 MTP: real 2,645.7 ms (unfused 3,776.0, −30%), peak 36.3 GiB (49.0); replay 3,307.2 (+25.0%, A14 bug) → 2,220.7 with fix (−16.1%); Phantora captures 95.5% of the flash speed-up | Results in `results/qwen35_flash_attention/`; sweeps from here on use flash |
 | QH-07ac | Full flash sweep: Qwen3.5-0.8B, flash + A14 fix + MTP + every earlier fix, depths 4/8/12/16/24 (new `0.8b-l8/l12/l16` presets), seq 1k–32k, plus TP1 DP2; QH-07ab | Parent | presets 06baf8d; no other code change | 75 hybrid CPU tests pass | passed: 22/22 sweep points + 32k at 8/12/16 layers (real); control reproduces QH-07ab replay exactly (2,220.720); 16L 32k simulation OOM at 97,887 MiB while real fits (89.4 GiB) | After the A15 correction (2026-11-23, numbers overwritten, see log): error nearly depth-independent and shrinking with seq: 8k −16.1 to −17.4%, 16k −14.7 to −16.5%, 24k −7.5 to −11.5%, 32k −7.4 to −10.2%; ≤ 4k host-bound (−19% to −65%); 24L 24k fits (83 GiB); DP2 −16.1% | Results in `results/qwen35_flash_sweep/` |
 | QH-07ad | Phase timers (`run.sh --phases`, 9be6d05) on 5 flash points; A15 found, profiler fixed (c98260c), every key of 38 profile sessions re-timed (17c6542), affected points replayed from corrected DBs; QH-07ac | Parent | phase timers, clock log, trace-real, attribute.py, bench.py marker fix | 75 hybrid CPU tests pass | passed: phase passes 5/5; reference re-profile: fixed profiler 0 short captures, old profiler 0.807x in the same session; 30 sessions ~1.00, 8 sessions 0.80–0.81 (A15) | 92–96% of the gap is in forward+backward, split about evenly (4L: fwd −22%, bwd −11%); Adam 3–4 vs 10–21 ms; A15 points corrected: 24L 1k/4k/24k, 16L 16k, 4L 1k/4k/32k, 8/12/16L 32k, unfused 24L 12k | Results in `results/qwen35_flash_phases/`, A15 in `results/phantora_assumptions_vs_reality.md` |
@@ -228,7 +320,7 @@ the Qwen3.5 GDN run.
 | A01 | verified user choice and available hardware | Dense Qwen3.5 first; use the two Blackwell devices on gpu01 for initial validation | One- and two-device cases are possible on gpu01; the eight-GPU real calibration case needs a matching larger allocation |
 | A02 | deliberate simplification | BF16, fixed-length text, synthetic data | No numerical training-quality or dataset-throughput claim |
 | A03 | deliberate simplification | CP=1, EP=1, no MoE | World size is TP*DP*PP; reject incompatible hybrid flags |
-| A04 | deliberate simplification | No SP, virtual PP, recomputation, packing, caches, vision or MTP initially | Reject unsupported combinations rather than silently approximate. 2026-11-17 (QH-07w): MTP is now supported as an opt-in (`--mtp-layers 1`, the released depth); default stays off so earlier numbers keep their meaning |
+| A04 | deliberate simplification | No SP, virtual PP, recomputation, packing, caches, vision or MTP initially | Reject unsupported combinations rather than silently approximate. 2026-11-17 (QH-07w): MTP is now supported as an opt-in (`--mtp-layers 1`, the released depth); default stays off so earlier numbers keep their meaning. 2026-11-22: MTP is part of the target; `gpu01/run.sh` now defaults to the preset's MTP depth (1 for `0.8b*`), while the trainer flag `--mtp-layers` itself still defaults to 0 |
 | A05 | verified code behavior | Distributed optimizer and overlap are enabled | Preserve both DDP and optimizer settings; validate actual collectives |
 | A06 | provisional dependency choice | Core 0.16.0, FLA 0.4.0 and its separate `fla-core==0.4.0` kernels, causal-conv1d 1.5.3.post1 | Verify imports/signatures/runtime before claiming support; record revisions |
 | A07 | verified upstream/code fact | Stock hybrid builder requires TE, current repo uses local specs | Construct an equivalent local spec; do not pretend to model TE performance |
@@ -245,7 +337,8 @@ the Qwen3.5 GDN run.
 | A18 | measurement requirement | Timing keys are specific to rank-local work, implementation and GPU | Reject failed/zero/stale/mixed-provenance timings; profile backward separately |
 | A19 | validation default | Report tokens from actual batch and max-rank steady-state duration | Do not use rank-0 alone or silently changed accumulation for scaling comparisons |
 | A20 | verified source implication; distributed test pending | GDN output-norm weight is shared across head shards; Core 0.16's default TP gradient finalizer does not include it when SP is off | Add/test the necessary TP SUM for this shared gradient; include its real communication in timing |
-| A21 | deliberate implementation choice | Local surrounding norm/MLP/attention work uses unfused PyTorch paths; fused bias/softmax paths disabled for hybrid observability | Timings describe this backend, including local full attention; do not claim TE or fully fused attention performance | 2026-11-22 (QH-07ab): full attention (decoder and MTP) now uses PyTorch SDPA flash (`FlashCoreAttention`, forced backend, native GQA, implicit causal mask, no mask tensor); every run before that used the local unfused path and is labeled "unfused". Norm/MLP/bias paths stay unfused || A22 | verified reference correction; fixed and CPU checked | Pinned Qwen GDN output RMSNorm normalizes in FP32, casts to input dtype before multiplying its scale, then applies the FP32 gate/final cast | Earlier FP32-through-gate assumption was incorrect; corrected local norm and BF16 roundoff regression pass. Actual GPU/model comparison remains pending |
+| A21 | deliberate implementation choice | Local surrounding norm/MLP/attention work uses unfused PyTorch paths; fused bias/softmax paths disabled for hybrid observability | Timings describe this backend, including local full attention; do not claim TE or fully fused attention performance | 2026-11-22 (QH-07ab): full attention (decoder and MTP) now uses PyTorch SDPA flash (`FlashCoreAttention`, forced backend, native GQA, implicit causal mask, no mask tensor); every run before that used the local unfused path and is labeled "unfused". Norm/MLP/bias paths stay unfused |
+| A22 | verified reference correction; fixed and CPU checked | Pinned Qwen GDN output RMSNorm normalizes in FP32, casts to input dtype before multiplying its scale, then applies the FP32 gate/final cast | Earlier FP32-through-gate assumption was incorrect; corrected local norm and BF16 roundoff regression pass. Actual GPU/model comparison remains pending |
 | A23 | verified import requirement | FLA can probe the driver at import time | Replay must install required simulation aliases before upstream GDN imports, without initializing real FLA/Triton |
 | A24 | deliberate provenance requirement | GDN measured entries require the pinned torch revision and candidate package versions | Run the fused profiler in the matching hybrid environment; stock local torch is for CPU checks, not accepted calibration data |
 | A25 | source issue under investigation in QH-05 | Legacy scalar-pow timing ignores exponent; new norm backward can require exponent 3 | Do not conflate materially different hybrid kernels; preserve exponent-2 keys where applicable and record compatibility changes |
@@ -456,6 +549,11 @@ single-GPU debug and the 24-layer two-GPU 0.8B preset.
 **Still pending:** Docker build, fused numerical validation, whole-model fidelity,
 strict hybrid replay, distributed 9B and hardware calibration. No GDN timing rows
 have been produced. Peak simulation memory remains unvalidated.
+
+**Note (2026-11-28):** the two paragraphs above date from QH-03a (2026-11-14). Since then GDN
+timing rows have been measured (QH-07b onward), 9B went out of scope (2026-11-22), and 80 hybrid
+and pipeline-split test functions exist in `tests/`. Docker build, whole-model numerical fidelity
+and strict replay are still pending. Current position: "Status as of 2026-11-23" at the top.
 
 ## Decision and change log
 
@@ -775,6 +873,7 @@ have been produced. Peak simulation memory remains unvalidated.
   timing coverage must include surrounding ops and all rank-local/full-depth keys;
   cuda_add_latency is in microseconds; strict failure needs runner coordination;
   placeholder autograd does not establish activation-memory accuracy.
+
 - 2026-11-28: Uneven TP (a different TP size per pipeline stage). Read Zhuocong Li's
   implementation in `Purdue-ISL/Megatron-Bridge` `d03fcfe1` (pinned by ult-trainer `9944a5a`;
   vendored Megatron-LM 0.19.0) and recorded it in `docs/uneven_tp_ult_trainer.md`. User chose
@@ -807,6 +906,46 @@ have been produced. Peak simulation memory remains unvalidated.
   DP 1, context 8,192: predictor 1177.765 ms, Phantora 1504.645 ms, no real reference; stages
   0 and 1 agree within 14%, the last stage accounts for 308 of the 327 ms. Next: predictor
   numbers for the three 24-layer TP 2 configurations that have real measurements.
+- 2026-11-29: Overlapped pipeline P2P for the non-interleaved 1F1B schedule. Ported Zhuocong's
+  `overlap_p2p_comm` change (Megatron-Bridge `c8678653`, vendored Megatron 0.19) onto the 0.16.0
+  schedule as `tests/p2p_overlap.py`; `run.sh --overlap-p2p` (sets `batch_p2p_comm=False`).
+  CPU checks: `tests/uneven_tp_cpu_check.py` overlap modes and `tests/p2p_overlap_order_check.py`
+  pass. Simulator: P2P events report their stream and communicator; a rank exiting with
+  unmatched P2P is reported (`e2879a1`). gpu01, `0.8b-l12` 12 layers (9 GDN + 3 FA), MTP 1,
+  flash, context 8,192, TP 1 x DP 1 x PP 2: real 2,748.1 (blocking, batched) / 2,751.5
+  (overlapped); Phantora 2,362.4 / 2,358.9; on the unbatched uneven-TP communicator real
+  2,755.0 / 2,751.4, Phantora 2,365.7 / 2,358.9. Transfers total about 7.9 ms per step, so the
+  real effect is inside the ~6 ms iteration drift. Phantora overlaps 27 of 31.6 ms of transfer
+  time with compute when on, none when off. 24 layers TP 2,1,2 PP 3 simulated: 1,504.6 ->
+  1,494.3 ms. `docs/overlap_p2p.md`, `results/qwen35_overlap_p2p/`.
+- 2026-11-29: Zhuocong's predictor can be run locally and reproduces his output exactly
+  (`Purdue-ISL/gpu-ip` `main` `76646fc`, last stage extended to profile entry 26, TP 1 -> TP 1
+  network numbers for every boundary). His overlapped number for TP 2,1,2: 1,175.086 ms
+  (-2.680 ms); Phantora's saving is 10.3 ms, difference not traced (parked at the user's
+  request in favour of the larger gap). Recipe in `results/qwen35_predictor_comparison/`.
+- 2026-11-30: Cause of the predictor gap found. The 308 ms sits in the output projections and
+  losses of the last stage (Phantora 103.2 ms per microbatch against his 63.5 ms); his raw
+  profile gives 14.4 ms for both losses where Phantora charges 55.3 ms. His recipe trains with
+  `cross_entropy_loss_fusion=True`, impl `te`; this harness never set it. Checks on gpu01,
+  `0.8b` 24 layers (18 GDN + 6 FA), MTP 1, flash, context 8,192, TP 2 x DP 1 x PP 1:
+  Megatron's native fused loss (`--fused-ce`, `ea46fd3`) real 2,577.7 vs unfused 2,615.0, no
+  change in simulation (compiled code does not run compiled there); traced real run shows
+  Phantora's charges for `exp`, `div_`, `mul_`, `sum` match real within 1% and `sub_`, `max`
+  are uncharged (129.5 ms per step).
+- 2026-11-30: Transformer Engine's fused cross-entropy added. Its two source files (version
+  2.9.0, Apache-2.0) are vendored in `tests/third_party/te_cross_entropy`; `run.sh --te-ce`
+  (`edb8e7e`). Not installed as a package, so Megatron changes nothing but the loss. Real, same
+  configuration: 2,149.8 ms (mean of 3) against 2,627.4 ms unfused (mean of 3), 59.6 ms per
+  microbatch and 7.5 GiB per GPU less. Simulated as a fused operation `te_cross_entropy` on the
+  GDN channel, profiled on the real kernels (`5bb9e59`): forward 4.004 ms, backward 2.814 ms per
+  call, against 4.02-4.45 and 2.89-3.01 in his profile. Replay 1,890.8 ms, -12.0% vs real;
+  predictor 1,940.3 ms, -9.7%. TP 2,1,2 PP 3 simulated: 1,171.4 ms against the predictor's
+  1,177.8 ms (+0.5%; was -21.7% with the unfused loss). Earlier results all used the unfused
+  loss and are unchanged. `results/qwen35_fused_cross_entropy/`.
+- 2026-11-30: Process error. Commit `da42856` staged the whole `results/` directory and so
+  included five user-edited result READMEs that were uncommitted at the time, plus two
+  `.DS_Store` files (removed in `faa71ca`). The user chose to leave the edits in place. Files
+  are staged by name from now on.
 
 ## Sources
 
@@ -818,6 +957,7 @@ have been produced. Peak simulation memory remains unvalidated.
 - FLA 0.4.0: https://github.com/fla-org/flash-linear-attention/tree/v0.4.0
 - Version identities: https://github.com/NVIDIA/Megatron-LM/releases/tag/core_v0.16.0 ; https://github.com/fla-org/flash-linear-attention/releases/tag/v0.4.0 ; https://github.com/Dao-AILab/causal-conv1d/releases/tag/v1.5.3.post1
 - Patched tracer source: https://github.com/QDelta/pytorch/blob/bbb19f8c856fcf8d7c60267fecb976b4749e2cff/torch/csrc/profiler/standalone/function_tracer.cpp
+- Layout-aware tracer fork pinned by the `pytorch` submodule: https://github.com/daaanish/pytorch/tree/4b9e62deb5e17fd4a60519b370af61d2860a92bc (branch `2.9.1-phantora-layout`)
 
 Mutable upstream sources must be recorded at their actual revision when vendoring
 reference fixtures or accepting runtime/timing evidence.
