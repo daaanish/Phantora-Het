@@ -57,6 +57,20 @@ loss. With the same loss simulated in Phantora (`run.sh --te-ce`, run
 Blocking P2P in both. No real reference (needs 5 GPUs). The sections below were written before
 this and analyse the unfused-loss gap.
 
+Same loss on both sides, blocking and overlapped P2P (overlapped Phantora run
+`20261130-165937-tesim-24-212-te-overlap-763d7840`, `--te-ce --overlap-p2p`, commit `763d784`,
+no unmatched or mismatched P2P):
+
+| Transformer Engine fused loss | Blocking P2P (ms) | Overlapped P2P (ms) | Overlap saving |
+|---|---:|---:|---:|
+| Predictor | 1177.765 | 1175.086 | -2.680 (-0.23%) |
+| Phantora | 1171.360 | 1161.055 | -10.305 (-0.88%) |
+| Predictor minus Phantora | +6.405 (+0.5%) | +14.031 (+1.2%) | |
+
+Phantora's overlap saving is the same with either loss (-10.316 ms unfused, -10.305 ms fused),
+and still 3.8 times the predictor's. That difference is in how the two treat overlap, not in
+inputs (see "Splitting the gap" below); not yet traced.
+
 Microbatch counts match (8). The predictor excludes the optimizer step; Phantora's optimizer
 and embedding-gradient sync come to about 12 ms per step.
 
