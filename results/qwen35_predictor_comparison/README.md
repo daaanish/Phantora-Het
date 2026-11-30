@@ -69,6 +69,34 @@ corrected it). Cross-check: running his `dp_1f1b.calculate_iteration_time_with_c
 (`predictor_tp212_seq8192.json`) gives 1177.76540996 ms with `overlap_p2p_comm=False`, exactly
 his blocking number, and 1175.08583182 ms with `True`, matching what he reported.
 
+### Running the predictor locally (2026-11-29)
+
+The full plan path (`dp_1f1b.calculate_3d_iteration_time_from_plan`, plan + config + his
+profiles) reproduces his numbers exactly on this configuration, so new configurations on
+Pro6000 no longer need to go through him:
+
+| | His output (ms) | Local run (ms) |
+|---|---:|---:|
+| Blocking P2P | 1177.76540996 | 1177.76540996 |
+| Overlapped P2P | 1175.086 | 1175.08583182 |
+
+Per-stage forward and backward times and boundary transfer times also match to every digit.
+Three things were needed, none of them in the plan file as sent:
+
+1. His repository `Purdue-ISL/gpu-ip` at `main` (`76646fc`, 2026-11-27). The copy under
+   `ult-trainer/Linus/gpu-ip` is on an older branch (`01f9a84`, 2026-09-15) with older profiles
+   and network numbers; it gives 1118.503 ms blocking for the same plan, 5.0% lower.
+2. The profile metadata has 27 layer entries (0-26), while the plan sent on 2026-11-28 lists
+   0-25. Giving the last stage layers 17-26 reproduces his result; the plan as sent is rejected
+   ("stage assignments must partition layers 0..26"). Which model part entry 26 is was not
+   checked.
+3. `network/intra_node_Pro6000.json` only has a TP 1 -> TP 1 entry. The same numbers were used
+   for TP 1 <-> TP 2 and TP 2 <-> TP 2 (in a scratch copy), as he said he did.
+
+Config: his `real-test/pronet1-qwen0.8.json` with global batch 8, sequence length 8192, one
+Pro6000 node of 5 GPUs, and `overlap_p2p_comm` false or true. Nothing in his repositories was
+modified; the run used a separate clone.
+
 Not yet explained: why the two savings differ. Inputs differ (the predictor charges 0.383 ms per
 boundary transfer, Phantora 0.493 ms) and the predictor's overlap rule (`dp_1f1b.py`, a sender
 may start its next compute while its transfer is outstanding) has not been compared step by step
