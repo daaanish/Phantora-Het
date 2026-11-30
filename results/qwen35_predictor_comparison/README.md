@@ -142,9 +142,53 @@ projections and two losses is 24.9 ms; Phantora charges 14.7 ms for the two proj
 and about 36 ms for the forward loss passes. If so, most of the gap is a workload difference
 (different loss code), not a modelling error on either side.
 
-Not yet done: confirm with his raw per-component profile (requested 2026-11-30); run our harness
-with fused cross-entropy, real and simulated, and see whether the tail drops by about 40 ms per
-microbatch.
+#### His raw profile and his answer (received 2026-11-30)
+
+Zhuocong sent one raw profiler output, kept as received:
+[`zhuocong_raw_profile_mbs1_tp2_pro6000.json`](zhuocong_raw_profile_mbs1_tp2_pro6000.json)
+(micro-batch 1, TP 2, Pro6000; a 4-decoder-layer profile, GDN, GDN, GDN, full attention, with
+the MTP layer; its metadata says sequence length 8,196, not 8,192). Asked whether the profile
+used fused cross-entropy, he replied by chat: "cross_entropy_loss_fusion = True  I think yes. The
+recipe uses it as default."
+
+What the raw file gives for the loss, both heads together, per microbatch:
+
+| Cross-entropy, MTP head + main head | His profile (ms) | Phantora charges (ms) |
+|---|---:|---:|
+| Forward | 8.47 (MTP 4.02, main 4.45 incl. outer reduction) | about 36.2 (cast to float32, exp, sum, div_) |
+| Backward | 5.90 (MTP 2.89, main 3.01; hook measurement, marked diagnostic) | about 19.1 (mul_, cast back) |
+| Total | 14.37 | 55.31 |
+| Difference | | +40.9 |
+
+The forward/backward assignment of Phantora's six loss operations is by what each does, not
+read from the event order. The difference, 40.9 ms per microbatch, is the size of the whole
+projections-plus-losses gap (39.7 ms) and of the step gap (40.9 ms per microbatch, 326.9 ms per
+step). His tail without the loss (final norm, MTP block and both projections, forward) is
+20.18 ms; Phantora's is roughly 14.7 ms of projections plus a few ms of norm and MTP block, so
+the non-loss tail agrees to within a few ms.
+
+Conclusion: the gap between the two tools on this configuration is the cross-entropy. His
+profile times the fused loss (about 4 ms forward per head); our harness runs Megatron's unfused
+loss, and Phantora charges it as separate full passes over the 4 GB logits tensor. That fusion
+is the reason is his statement plus the recipe line, not a measurement of ours.
+
+Two things the raw file shows that matter for later comparisons:
+
+- It is not the direct source of the planner's `profile.json`. It has one `output_head` entry
+  (28.65 ms forward, 39.58 ms backward) where the planner file has entries 25 and 26
+  (28.55 forward, 45.20 backward together), and its decoder-layer times differ (GDN 2.34 to
+  3.64 ms forward here, 3.29 in the planner file). The planner file comes from another profiler
+  run or version.
+- In this file backward is not measured per layer. Every decoder layer and the embedding have
+  the same backward/forward ratio (1.7116): the total from Megatron's backward-compute timer is
+  apportioned by forward time (`backward_layer_attribution:
+  normalized_empirical_forward_flop_weights`, loss weighted 0.695). The planner file's ratios
+  differ by layer type (GDN 1.08, full attention 1.73), so it was produced differently. Whether
+  its per-layer backward times are measured or apportioned is not known.
+
+Not yet done: run our harness with fused cross-entropy, real and simulated, and see whether the
+tail drops by about 40 ms per microbatch. Until then the real TP 2, PP 1 rows below compare the
+predictor against runs that used the unfused loss.
 
 ### Splitting the gap: inputs vs schedule model (2026-11-29)
 

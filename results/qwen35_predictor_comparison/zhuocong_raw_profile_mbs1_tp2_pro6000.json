@@ -1,0 +1,147 @@
+{
+  "timing": {
+    "embedding": [
+      0.0008824672043323517,
+      0.0015104716696877616,
+      0.006730393552780151
+    ],
+    "decoder_layer_0": [
+      0.0036365760326385497,
+      0.006224343591024755,
+      0.006730393552780151
+    ],
+    "decoder_layer_1": [
+      0.0024236287593841555,
+      0.00414824817741862,
+      0.006730393552780151
+    ],
+    "decoder_layer_2": [
+      0.002344118428230286,
+      0.00401213117375193,
+      0.006730393552780151
+    ],
+    "decoder_layer_3": [
+      0.0027524383783340454,
+      0.004711038166345161,
+      0.006730393552780151
+    ],
+    "output_head": [
+      0.02865022087097168,
+      0.03958384881814629,
+      0.006730393552780151
+    ]
+  },
+  "memory": {
+    "embedding": {
+      "params_floats": 127139840,
+      "act_output_floats": 8392704,
+      "act_input_floats": 0,
+      "act_mem_floats": 8430080,
+      "params_bytes": 254279680,
+      "act_output_bytes": 16785408,
+      "act_input_bytes": 0,
+      "act_mem_bytes": 16860160
+    },
+    "decoder_layer_0": {
+      "params_floats": 10778768,
+      "act_output_floats": 8392704,
+      "act_input_floats": 0,
+      "act_mem_floats": 221129728,
+      "params_bytes": 21557536,
+      "act_output_bytes": 16785408,
+      "act_input_bytes": 0,
+      "act_mem_bytes": 442259456
+    },
+    "decoder_layer_1": {
+      "params_floats": 10778768,
+      "act_output_floats": 8392704,
+      "act_input_floats": 0,
+      "act_mem_floats": 221129728,
+      "params_bytes": 21557536,
+      "act_output_bytes": 16785408,
+      "act_input_bytes": 0,
+      "act_mem_bytes": 442259456
+    },
+    "decoder_layer_2": {
+      "params_floats": 10778768,
+      "act_output_floats": 8392704,
+      "act_input_floats": 0,
+      "act_mem_floats": 221129728,
+      "params_bytes": 21557536,
+      "act_output_bytes": 16785408,
+      "act_input_bytes": 0,
+      "act_mem_bytes": 442259456
+    },
+    "decoder_layer_3": {
+      "params_floats": 9177600,
+      "act_output_floats": 8392704,
+      "act_input_floats": 0,
+      "act_mem_floats": 170675712,
+      "params_bytes": 18355200,
+      "act_output_bytes": 16785408,
+      "act_input_bytes": 0,
+      "act_mem_bytes": 341351424
+    },
+    "output_head": {
+      "params_floats": 264509952,
+      "act_output_floats": 1017615360,
+      "act_input_floats": 8392704,
+      "act_mem_floats": 1248403712,
+      "params_bytes": 529019904,
+      "act_output_bytes": 2035230720,
+      "act_input_bytes": 16785408,
+      "act_mem_bytes": 2496807424
+    }
+  },
+  "mbs": 1,
+  "profile_metadata": {
+    "sequence_length": 8196,
+    "micro_batch_size": 1
+  },
+  "timing_metadata": {
+    "backward_total_source": "Megatron backward-compute timer",
+    "backward_layer_attribution": "normalized_empirical_forward_flop_weights",
+    "model_backward_flop_weight": 2.0,
+    "loss_backward_flop_weight": 0.695,
+    "backward_excludes": [
+      "post_schedule_gradient_finalization",
+      "optimizer"
+    ],
+    "loss_forward_seconds": 0.008465612784028053,
+    "loss_forward_components_seconds": {
+      "mtp_cross_entropy": 0.00401817274093628,
+      "output_cross_entropy_plus_outer_reduction": 0.004447440043091774
+    },
+    "loss_forward_source": "separate_MTP_and_output_cross_entropy_CUDA_events_plus_outer_reduction",
+    "loss_forward_assignment": "included_in_output_head_forward_excluded_from_model_backward_weight",
+    "loss_backward_seconds": 0.0059006400108337406,
+    "loss_backward_components_seconds": {
+      "mtp_cross_entropy": 0.0028902239799499514,
+      "output_cross_entropy_plus_outer_reduction": 0.003010416030883789
+    },
+    "loss_backward_source": "autograd_tensor_hooks_with_CUDA_events",
+    "loss_backward_attribution": "empirical_0.695_weight_in_normalized_total; hook_measurement_is_diagnostic_only",
+    "output_head_model_backward_flop_weight": 2.0,
+    "warmup_steps": 5,
+    "measurement_steps": 10
+  },
+  "model_verification": {
+    "decoder_attention_classes": [
+      "GatedDeltaNet",
+      "GatedDeltaNet",
+      "GatedDeltaNet",
+      "SelfAttention"
+    ],
+    "expected_decoder_attention_classes": [
+      "GatedDeltaNet",
+      "GatedDeltaNet",
+      "GatedDeltaNet",
+      "SelfAttention"
+    ],
+    "mtp_attention_classes": [
+      "SelfAttention"
+    ],
+    "mtp_stage_parameter_floats": 264509952,
+    "status": "PASS"
+  }
+}
