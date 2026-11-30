@@ -60,6 +60,8 @@ impl GdnKey {
             "l2norm" => &["eps", "output_dtype"],
             "causal_conv1d" => &["activation"],
             "chunk_gated_delta_rule" => &["scale", "use_qk_l2norm_in_kernel"],
+            // Transformer Engine fused cross-entropy (Triton): logits in, per-token loss out.
+            "te_cross_entropy" => &[],
             _ => return Err("unknown fused boundary".into()),
         };
         if key.options.len() != required.len() || required.iter().any(|name| !key.options.contains_key(*name)) {
@@ -75,7 +77,7 @@ impl GdnKey {
                 *text = format!("f64:{:016x}", number.to_bits());
             }
         }
-        let count = match key.op.as_str() { "l2norm" => 1, "causal_conv1d" => 3, _ => 5 };
+        let count = match key.op.as_str() { "l2norm" | "te_cross_entropy" => 1, "causal_conv1d" => 3, _ => 5 };
         if key.inputs.len() != count || key.inputs.iter().enumerate().any(|(i, t)| t.is_none() && !(key.op == "causal_conv1d" && i == 2)) {
             return Err("invalid fused input arity".into());
         }
@@ -99,6 +101,11 @@ impl GdnKey {
                 }
                 x.shape.clone()
             }
+            "te_cross_entropy" => {
+                // logits [d0, d1, vocabulary shard] -> float32 loss [d0, d1]
+                if x.shape.len() != 3 { return Err("invalid cross-entropy logits shape".into()); }
+                x.shape[..2].to_vec()
+            }
             _ => {
                 let k = key.inputs[1].as_ref().ok_or("missing k")?;
                 let v = key.inputs[2].as_ref().ok_or("missing v")?;
@@ -115,7 +122,9 @@ impl GdnKey {
             }
         };
         if let Some(grad) = &key.grad_output {
-            let dtype = if key.op == "l2norm" { &key.options["output_dtype"] } else { &x.dtype };
+            let float32 = String::from("float32");
+            let dtype = if key.op == "l2norm" { &key.options["output_dtype"] }
+                else if key.op == "te_cross_entropy" { &float32 } else { &x.dtype };
             if grad.shape != output_shape || &grad.dtype != dtype || !key.grad_enabled || grad.requires_grad {
                 return Err("incoming gradient does not match fused output".into());
             }

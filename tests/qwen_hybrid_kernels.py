@@ -61,6 +61,8 @@ class _Boundary(torch.autograd.Function):
         sink(ctx.key, device)
         if op == "chunk_gated_delta_rule":
             return _empty(inputs[2], dtype=inputs[0].dtype)
+        if op == "te_cross_entropy":
+            return torch.empty(inputs[0].shape[:2], dtype=torch.float32, device=device)
         dtype = getattr(torch, options["output_dtype"]) if op == "l2norm" else None
         return _empty(inputs[0], dtype=dtype, preserve=op == "causal_conv1d")
 
@@ -94,6 +96,22 @@ class KernelAdapters:
             raise ValueError("unsupported l2norm output dtype")
         return _Boundary.apply("l2norm", dict(eps=str(float(eps)), output_dtype=str(output_dtype).removeprefix("torch.")),
                                self.sink, torch.is_grad_enabled(), x)
+
+    def te_cross_entropy(self, logits, labels, tp_group=None):
+        """Transformer Engine's fused cross-entropy (parallel_cross_entropy as Megatron calls it):
+        logits [d0, d1, vocabulary shard] -> float32 per-token loss [d0, d1]. One fused event
+        forward, one backward; the all-gather of per-row statistics over the TP group, which the
+        real kernels do between their two passes, is issued for real so it is simulated."""
+        if logits.ndim != 3 or tuple(labels.shape) != tuple(logits.shape[:2]):
+            raise ValueError("expected logits[d0,d1,V] and labels[d0,d1]")
+        loss = _Boundary.apply("te_cross_entropy", {}, self.sink, torch.is_grad_enabled(), logits)
+        world = 1 if tp_group is None else torch.distributed.get_world_size(tp_group)
+        if world > 1:
+            rows = logits.shape[0] * logits.shape[1] * 3
+            local = torch.empty(rows, dtype=torch.float32, device=logits.device)
+            gathered = torch.empty(rows * world, dtype=torch.float32, device=logits.device)
+            torch.distributed.all_gather_into_tensor(gathered, local, group=tp_group)
+        return loss
 
     def causal_conv1d_fn(self, x, weight, bias=None, seq_idx=None, initial_states=None,
                          return_final_states=False, final_states_out=None, activation=None):

@@ -26,7 +26,7 @@
 #                     impl native) instead of the unfused default used by every run before it
 #   --te-ce           Transformer Engine's fused cross-entropy (the loss ult-trainer trains with;
 #                     vendored source in tests/third_party/te_cross_entropy, Triton kernels).
-#                     Real stages only: it is not simulated yet, so --stages must be real
+#                     Simulated as one fused event per direction, profiled like the GDN kernels
 #   --iterations N    training iterations (default 4; step time = mean of iterations 2..N, slower rank)
 #   --mtp N           train N multi-token-prediction layers (default: the preset's own depth, 1 for
 #                     0.8b*/9b, 0 for debug; --mtp 0 = off, as in every run before
@@ -75,7 +75,6 @@ done
 [[ $mtp =~ ^[0-9]+$ ]] || ph_die "--mtp takes a non-negative integer"
 [[ -z $overlap_p2p ]] || (( pp > 1 )) || ph_die "--overlap-p2p needs --pp > 1"
 [[ -z $te_ce || -z $fused_ce ]] || ph_die "--te-ce and --fused-ce are alternatives"
-[[ -z $te_ce || $stages == real ]] || ph_die "--te-ce is not simulated yet: use --stages real"
 [[ $tp =~ ^[1-9][0-9]*$ && $pp =~ ^[1-9][0-9]*$ && $dp =~ ^[1-9][0-9]*$ ]] || ph_die "--tp, --pp and --dp take positive integers"
 [[ -z $stage_layers || $stage_layers =~ ^[1-9][0-9]*(,[1-9][0-9]*)*$ ]] || ph_die "--stage-layers takes e.g. 1,3"
 [[ -z $stage_layers ]] || (( $(tr ',' '\n' <<< "$stage_layers" | wc -l) == pp )) || ph_die "--stage-layers needs $pp entries"
@@ -138,7 +137,7 @@ simulate() {  # <perf-db> <stage> <log-level> [phases]
         --torch-prefix "$torch_dir/torch-deps" --causal-prefix "$PH_ENV/causal-deps" --upgraded-prefix "$PH_ENV/upgraded-deps" \
         --perf-db "$1" --calibrated-netconfig "$g/netconfig.toml" --output-dir "$out" \
         --preset "$preset" --sequence-length "$seq" --micro-batch-size "$mb" --gradient-accumulation "$ga" \
-        --tensor-parallel-size "$tp" --pipeline-parallel-size "$pp" --data-parallel-size "$dp" ${stage_layers:+--pipeline-stage-layers "$stage_layers"} ${stage_tp:+--stage-tp "$stage_tp"} --iterations "$iters" --vram-mib "$vram" --sim-log-level "$3" --mtp-layers "$mtp" ${overlap_p2p:+--overlap-p2p} ${fused_ce:+--fused-ce} ${4:+--phase-timings} \
+        --tensor-parallel-size "$tp" --pipeline-parallel-size "$pp" --data-parallel-size "$dp" ${stage_layers:+--pipeline-stage-layers "$stage_layers"} ${stage_tp:+--stage-tp "$stage_tp"} --iterations "$iters" --vram-mib "$vram" --sim-log-level "$3" --mtp-layers "$mtp" ${overlap_p2p:+--overlap-p2p} ${fused_ce:+--fused-ce} ${te_ce:+--te-ce} ${4:+--phase-timings} \
         > "$run/$2.log" 2>&1 || rc=$?
     local o; o=$(ls -d "$out"/discover-* 2>/dev/null | head -1)
     mkdir -p "$run/$2"

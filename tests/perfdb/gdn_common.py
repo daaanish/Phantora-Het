@@ -38,13 +38,14 @@ def canonical_key(raw):
     if key["direction"] not in ("forward", "backward") or type(key["grad_enabled"]) is not bool:
         raise ValueError("invalid fused direction/grad flag")
     options = {"l2norm": {"eps", "output_dtype"}, "causal_conv1d": {"activation"},
-               "chunk_gated_delta_rule": {"scale", "use_qk_l2norm_in_kernel"}}
+               "chunk_gated_delta_rule": {"scale", "use_qk_l2norm_in_kernel"},
+               "te_cross_entropy": set()}
     if key["op"] not in options or set(key["options"]) != options[key["op"]] or any(type(v) is not str for v in key["options"].values()):
         raise ValueError("unsupported fused options")
     for name in ("eps", "scale"):
         if name in key["options"]:
             key["options"][name] = "f64:" + struct.pack(">d", option_float(key["options"][name])).hex()
-    count = {"l2norm": 1, "causal_conv1d": 3, "chunk_gated_delta_rule": 5}[key["op"]]
+    count = {"l2norm": 1, "causal_conv1d": 3, "chunk_gated_delta_rule": 5, "te_cross_entropy": 1}[key["op"]]
     if not isinstance(key["inputs"], list) or len(key["inputs"]) != count:
         raise ValueError("invalid input arity")
     for index, tensor in enumerate(key["inputs"]):
@@ -57,6 +58,11 @@ def canonical_key(raw):
         output_dtype = key["options"]["output_dtype"]
         if output_dtype not in DTYPES:
             raise ValueError("invalid L2norm dtype")
+    elif key["op"] == "te_cross_entropy":
+        # Transformer Engine fused cross-entropy: logits [d0, d1, vocabulary shard] -> float32 loss [d0, d1]
+        if len(x["shape"]) != 3:
+            raise ValueError("invalid cross-entropy logits shape")
+        output_shape, output_dtype = x["shape"][:2], "float32"
     elif key["op"] == "causal_conv1d":
         weight, bias = key["inputs"][1:]
         if len(x["shape"]) != 3 or len(weight["shape"]) != 2 or weight["shape"][0] != x["shape"][1] or weight["shape"][1] not in (2, 3, 4):

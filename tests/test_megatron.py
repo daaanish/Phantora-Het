@@ -496,22 +496,31 @@ def main(
         # Transformer Engine's fused cross-entropy, the loss ult-trainer's Qwen3.5 recipe uses
         # (cross_entropy_loss_fusion=True, impl "te"). Only its two source files are loaded
         # (tests/third_party/te_cross_entropy); Megatron keeps believing Transformer Engine is
-        # absent, so nothing but the loss changes. Triton kernels: real GPUs only.
-        if os.environ.get("PHANTORA"):
-            raise RuntimeError("--te_cross_entropy runs Triton kernels and is not simulated yet")
+        # absent, so nothing but the loss changes. Under Phantora the Triton kernels cannot run:
+        # a shape-only stand-in emits one fused event per direction, charged from timings
+        # profiled on the real kernels (op "te_cross_entropy" in gdn.csv), like the GDN kernels.
         import megatron.core.models.common.language_module.language_module as language_module
-        vendored = os.path.join(os.path.dirname(os.path.abspath(__file__)), "third_party", "te_cross_entropy")
-        sys.path.insert(0, vendored)
-        try:
-            from transformer_engine.pytorch.cross_entropy import parallel_cross_entropy
-        finally:
-            sys.path.remove(vendored)
-            for name in [n for n in sys.modules if n == "transformer_engine" or n.startswith("transformer_engine.")]:
-                del sys.modules[name]
+        if os.environ.get("PHANTORA") is not None:
+            if hybrid_config is None:
+                raise RuntimeError("simulating --te_cross_entropy needs --hybrid-preset (fused event channel)")
+            from qwen_hybrid_kernels import install_simulation_kernels
+            adapters = install_simulation_kernels()
 
-        def te_parallel_cross_entropy(logits, labels, tp_group, is_cg_capturable=False):
-            # Megatron's own wrapper (extensions/transformer_engine.py) for TE >= 2.7
-            return parallel_cross_entropy(logits, labels, 0.0, False, tp_group, -100, is_cg_capturable)
+            def te_parallel_cross_entropy(logits, labels, tp_group, is_cg_capturable=False):
+                return adapters.te_cross_entropy(logits, labels, tp_group)
+        else:
+            vendored = os.path.join(os.path.dirname(os.path.abspath(__file__)), "third_party", "te_cross_entropy")
+            sys.path.insert(0, vendored)
+            try:
+                from transformer_engine.pytorch.cross_entropy import parallel_cross_entropy
+            finally:
+                sys.path.remove(vendored)
+                for name in [n for n in sys.modules if n == "transformer_engine" or n.startswith("transformer_engine.")]:
+                    del sys.modules[name]
+
+            def te_parallel_cross_entropy(logits, labels, tp_group, is_cg_capturable=False):
+                # Megatron's own wrapper (extensions/transformer_engine.py) for TE >= 2.7
+                return parallel_cross_entropy(logits, labels, 0.0, False, tp_group, -100, is_cg_capturable)
 
         language_module.te_parallel_cross_entropy = te_parallel_cross_entropy
         for model_chunk in iter_model_chunks(model):
@@ -693,7 +702,7 @@ if __name__ == "__main__":
     parser.add_argument("--phase_timings", action="store_true",
         help="Megatron phase timers (excluding iteration 0); synchronizes CUDA, so run as a separate pass.")
     parser.add_argument("--te_cross_entropy", action="store_true",
-        help="Use Transformer Engine's fused cross-entropy (vendored source, Triton; real GPUs only).")
+        help="Use Transformer Engine's fused cross-entropy (vendored source, Triton). Simulated as one fused event per direction.")
     parser.add_argument("--fused_cross_entropy", action="store_true",
         help="Use Megatron's native fused cross-entropy (cross_entropy_loss_fusion=True) instead of the unfused default.")
     parser.add_argument("--overlap_p2p", action="store_true",

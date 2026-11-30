@@ -38,6 +38,8 @@ parser.add_argument("--pipeline-stage-layers", default=None,
                     help="uneven PP: decoder layers per stage, e.g. 1,3 (default: even split)")
 parser.add_argument("--stage-tp", default=None,
                     help="uneven TP: TP size per PP stage, e.g. 2,1,2; world = DP * sum (default: uniform TP)")
+parser.add_argument("--te-ce", action="store_true",
+                    help="Transformer Engine's fused cross-entropy (test_megatron.py --te_cross_entropy)")
 parser.add_argument("--fused-ce", action="store_true",
                     help="Megatron's native fused cross-entropy (test_megatron.py --fused_cross_entropy)")
 parser.add_argument("--overlap-p2p", action="store_true",
@@ -155,6 +157,7 @@ def prepare(output, shared):
                         *(["--mtp-layers", str(args.mtp_layers)] if args.mtp_layers else []),
                         *(["--overlap_p2p"] if args.overlap_p2p else []),
                         *(["--fused_cross_entropy"] if args.fused_ce else []),
+                        *(["--te_cross_entropy"] if args.te_ce else []),
                         *(["--phase_timings"] if args.phase_timings else []),
                         *(["--pipeline_stage_layers", args.pipeline_stage_layers] if args.pipeline_stage_layers else []),
                         *(["--stage_tensor_parallel_sizes", args.stage_tp] if args.stage_tp else [])], runner_env),

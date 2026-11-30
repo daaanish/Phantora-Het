@@ -45,7 +45,24 @@ def load_kernels(gpu, method):
         prefix = "causal_conv1d" if name == "causal_conv1d" else "fla."
         if not getattr(function, "__module__", "").startswith(prefix):
             raise RuntimeError(f"unexpected/placeholder kernel implementation: {name}")
+    kernels["te_cross_entropy"] = load_te_cross_entropy()
     return torch, kernels, source
+
+
+def load_te_cross_entropy():
+    """Transformer Engine's fused cross-entropy from the vendored source (tests/third_party/
+    te_cross_entropy, version 2.9.0), without leaving a `transformer_engine` package importable.
+    Timed on one GPU with no process group; the TP all-gather of per-row statistics is
+    simulated separately."""
+    vendored = str(Path(__file__).resolve().parents[1] / "third_party" / "te_cross_entropy")
+    sys.path.insert(0, vendored)
+    try:
+        from transformer_engine.pytorch.cross_entropy import parallel_cross_entropy
+    finally:
+        sys.path.remove(vendored)
+        for name in [n for n in sys.modules if n == "transformer_engine" or n.startswith("transformer_engine.")]:
+            del sys.modules[name]
+    return parallel_cross_entropy
 
 
 def allocate_strided(info, name, torch_api=None, device="cuda"):
@@ -67,7 +84,7 @@ def build_thunk(key, kernels, torch_api=None, allocator=None):
         import torch as torch_api
     key = json.loads(canonical_key(key))
     names = {"l2norm": ["x"], "causal_conv1d": ["x", "weight", "bias"],
-             "chunk_gated_delta_rule": ["q", "k", "v", "g", "beta"]}[key["op"]]
+             "chunk_gated_delta_rule": ["q", "k", "v", "g", "beta"], "te_cross_entropy": ["logits"]}[key["op"]]
     allocator = allocator or (lambda info, name: allocate_strided(info, name, torch_api))
     inputs = [allocator(info, name) if info is not None else None for name, info in zip(names, key["inputs"])]
     if key["op"] == "chunk_gated_delta_rule" and key["options"]["use_qk_l2norm_in_kernel"] == "false":
@@ -78,7 +95,13 @@ def build_thunk(key, kernels, torch_api=None, allocator=None):
                 value.copy_(unit.to(value.dtype))
     function = kernels[key["op"]]
     options = key["options"]
-    if key["op"] == "l2norm":
+    if key["op"] == "te_cross_entropy":
+        # Megatron's call: parallel_cross_entropy(logits, labels, 0.0, False, tp_group, -100, False).
+        # The kernels overwrite the logits with the gradient in place, as in training.
+        logits = inputs[0]
+        target = torch_api.randint(0, logits.shape[-1], tuple(logits.shape[:2]), device=logits.device)
+        function, inputs, kwargs = (lambda x: kernels["te_cross_entropy"](x, target, 0.0, False, None, -100, False)), [logits], {}
+    elif key["op"] == "l2norm":
         kwargs = dict(eps=option_float(options["eps"]), output_dtype=getattr(torch_api, options["output_dtype"]))
     elif key["op"] == "causal_conv1d":
         kwargs = dict(activation=None if options["activation"] == "none" else options["activation"])
@@ -110,6 +133,8 @@ def checked_thunk(key, kernels, torch_api):
         outputs = [result[0] if isinstance(result, tuple) else result]
         info = key["inputs"][2] if key["op"] == "chunk_gated_delta_rule" else key["inputs"][0]
         expected = [dict(info, dtype=key["options"].get("output_dtype", info["dtype"]))]
+        if key["op"] == "te_cross_entropy":
+            expected = [dict(shape=info["shape"][:2], dtype="float32")]
     if len(outputs) != len(expected):
         raise ValueError("unexpected fused output arity")
     for output, info in zip(outputs, expected):
