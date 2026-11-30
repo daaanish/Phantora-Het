@@ -613,7 +613,7 @@ def main(
             model_chunk.zero_grad_buffer()
         optim.zero_grad()
         if pp_size > 1 and virtual_pipeline_model_parallel_size is not None:
-            forward_backward_pipelining_with_interleaving(
+            step_losses = forward_backward_pipelining_with_interleaving(
                 forward_step_func=functools.partial(forward_step_func, device),
                 data_iterator=train_iterator,
                 model=model,
@@ -623,7 +623,7 @@ def main(
                 forward_only=False,
             )
         elif pp_size > 1:
-            pipelining_without_interleaving(
+            step_losses = pipelining_without_interleaving(
                 forward_step_func=functools.partial(forward_step_func, device),
                 data_iterator=train_iterator,
                 model=model,
@@ -634,7 +634,7 @@ def main(
                 **uneven_schedule,
             )
         else:
-            forward_backward_no_pipelining(
+            step_losses = forward_backward_no_pipelining(
                 forward_step_func=functools.partial(forward_step_func, device),
                 data_iterator=train_iterator,
                 model=model,
@@ -654,6 +654,12 @@ def main(
             del profiler
             print(f"TRACE rank={rank} kind={kind} iteration={i} step_s={end - start:.6f}", flush=True)
         print(f"rank {rank} iter {i} time: {end - start:.2f} wall: {end_wall - start_wall:.2f}\n", end="")
+        if os.environ.get("PHANTORA") is None and step_losses:
+            # Real runs only, after the step's timer has stopped: per-microbatch loss of the ranks
+            # that compute it (last pipeline stage). Lets two runs be compared for identical
+            # training, e.g. overlapped vs blocking P2P. Simulated tensors hold no values.
+            values = [float(item["lm-loss"]) for item in step_losses if isinstance(item, dict) and "lm-loss" in item]
+            print("HYBRID_LOSS " + json.dumps(dict(rank=rank, iteration=i, losses=values)), flush=True)
         duras.append(end - start)
         duras_wall.append(end_wall - start_wall)
 
