@@ -73,6 +73,46 @@ What these do not cover: NCCL, CUDA, Phantora's interception, the Qwen3.5 model,
 distributed optimizer, and all timing. gloo buffers sends differently from NCCL, so a pass here
 does not rule out an NCCL-only ordering deadlock.
 
+## Is the port faithful to his code, and does overlap leave training unchanged (2026-11-30)
+
+**Side-by-side trace against his function.** `tests/p2p_overlap_trace_check.py` runs his Megatron
+0.19 `forward_backward_pipelining_without_interleaving` (ult-trainer's Megatron-LM tree, Bridge
+commit `d72ce35f`) and `tests/p2p_overlap.py` on Megatron 0.16.0, each in its own process,
+against the same recording communicator with compute stubbed, and compares the event traces of
+every stage: each P2P call with its arguments, each wait, each forward and backward, grad-sync
+enable/disable and output deallocation, in order.
+
+| Cases | Stage runs | Events compared | Result |
+|---|---:|---:|---|
+| overlap on and off, PP 2-4, 1-16 microbatches (96) | 288 | 17,919 | identical |
+
+Negative control: with one wait moved in a copy of the port, the check reports 14 of 16 cases
+different. On macOS (CPU, torch 2.15.0); his tree's `moe/ops/paged_stash` module, which needs
+Triton and is not on the schedule's path, was stood in. Compute, real communication and
+Megatron's own communicators are not exercised here.
+
+**Training loss with overlap on vs off, real GPUs.** `test_megatron.py` now prints the
+per-microbatch loss in real runs after each step's timer stops (`HYBRID_LOSS`). gpu01, commit
+`22eb7d9`: Qwen3.5-0.8B, `0.8b` preset (24 layers, 12 | 12), MTP 1, flash attention, context
+8,192, micro-batch 1, 8 microbatches per step, TP 1 x DP 1 x PP 2, Transformer Engine fused loss,
+4 iterations, fixed seed. Two blocking and two overlapped runs, alternated
+(`20261130-173*-loss-24-*-22eb7d9*`).
+
+| Compared runs | Iteration 1 (8 losses) | Largest relative difference, iterations 2 / 3 / 4 |
+|---|---|---|
+| blocking A vs blocking B | bit-identical | 0.008% / 0.032% / 0.066% |
+| overlapped A vs overlapped B | bit-identical | 0.005% / 0.036% / 0.072% |
+| blocking A vs overlapped A | bit-identical | 0.004% / 0.012% / 0.018% |
+| blocking B vs overlapped B | bit-identical | 0.006% / 0.010% / 0.008% |
+| blocking A vs overlapped B | bit-identical | 0.007% / 0.033% / 0.062% |
+
+The first iteration's losses (about 1.578) are identical in all four runs, so activations cross
+the stage boundary intact with overlap on. After weight updates the loss falls to about 0.82 by
+iteration 4 and runs differ by up to 0.07%, and blocking-vs-overlapped differences are no larger
+than those between two runs of the same mode. Overlap does not change training beyond ordinary
+GPU run-to-run nondeterminism. Step times of these runs: 2,448.754 and 2,469.658 ms blocking,
+2,460.375 and 2,474.047 ms overlapped (same upward drift across consecutive runs as before).
+
 ## Simulator side
 
 Read of `phantora/phantora/src/simulator.rs` (P2P matching, `schedule_p2p_flow`): a transfer
