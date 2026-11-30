@@ -338,6 +338,20 @@ MTP on?
 - The distributed optimizer and overlapped grad reduce are on in Phantora's run; ult-trainer's
   launchers turn the distributed optimizer's parameter gather off.
 
+## Pipeline configuration with a real measurement (2026-11-30)
+
+24 layers, MTP 1, context 8,192, micro-batch 1, 8 microbatches, TP 1 x DP 1 x PP 2 (12 | 12),
+Transformer Engine fused loss in the real runs, in Phantora and in the predictor's profile.
+Details and per-run values: [`../qwen35_overlap_p2p/README.md`](../qwen35_overlap_p2p/README.md).
+
+| | Blocking P2P (ms) | vs real | Overlapped P2P (ms) | vs real |
+|---|---:|---:|---:|---:|
+| Real, mean of 3 | 2,464.557 | | 2,465.785 | |
+| Predictor | 2,257.140 | -8.42% | 2,254.461 | -8.57% |
+| Phantora | 2,242.050 | -9.03% | 2,238.356 | -9.22% |
+
+The real overlap effect is not measurable on this host (smaller than run-to-run drift).
+
 ## Next: configurations where a real measurement exists
 
 To say which tool is closer to reality, both must be run on a configuration that has been

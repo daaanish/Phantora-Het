@@ -105,3 +105,36 @@ whose interval intersects a transfer's interval. The visualizer timeline was not
 - Real validation covers TP 1, PP 2 only. Uneven TP with overlap (2,1,2) is simulated only.
 - The two Rust observability changes in the commit compiled and the build's 16 Rust tests pass;
   the unmatched-P2P warning never fired, so its message is untested.
+
+## Pipeline with the Transformer Engine fused loss: real vs Phantora vs predictor (added 2026-11-30)
+
+The first pipeline configuration with a real reference, both simulators' loss matching the
+predictor's, and overlap off and on. Commit `763d784`. Runs in
+`gpu01:/home/dathar/Phantora/runs/`, names `20261130-17*-pp2te-24-*-763d7840`.
+
+Conditions: gpu01, 2x RTX PRO 6000 Blackwell Max-Q. Qwen3.5-0.8B, `0.8b` preset (24 decoder
+layers, 18 GDN + 6 gated full attention with flash attention), MTP 1, context length 8,192,
+micro-batch 1, 8 microbatches per step, TP 1 x DP 1 x PP 2 (Megatron's even split, 12 | 12
+decoder layers), 1F1B, Transformer Engine 2.9.0 fused cross-entropy (`--te-ce`), distributed
+optimizer. 4 iterations, step = mean of iterations 2-4 of the slower rank. Real: 3 runs per
+mode, alternated blocking/overlapped, warm compile cache after the first. Phantora: stages
+discovery, profile, replay; base DB `20261130-165937-tesim-24-212-te-overlap-763d7840/db`
+(copied); replay misses 13 compute keys; no unmatched or mismatched P2P. Predictor: `gpu-ip`
+`main` `76646fc` run locally, his Pro6000 profile for 8,192, micro-batch 1, TP 1; stage 0 =
+profile entries 0-12, stage 1 = entries 13-26; excludes the optimizer step.
+
+| | Blocking P2P (ms) | vs real | Overlapped P2P (ms) | vs real | Overlap saving (ms) |
+|---|---:|---:|---:|---:|---:|
+| Real, mean of 3 | 2,464.557 | | 2,465.785 | | +1.228 (not resolved) |
+| Predictor | 2,257.140 | -8.42% | 2,254.461 | -8.57% | -2.680 |
+| Phantora | 2,242.050 | -9.03% | 2,238.356 | -9.22% | -3.694 |
+
+Real runs in the order taken (ms): blocking 2,452.136; overlapped 2,450.439; blocking
+2,464.453; overlapped 2,470.914; blocking 2,477.081; overlapped 2,476.002. The real step rose
+by about 25 ms over the six runs regardless of mode, and the paired overlapped-minus-blocking
+differences are -1.697, +6.461 and -1.079 ms. The overlap effect is therefore not measurable on
+this host: it is smaller than the drift between consecutive runs. Both tools predict a saving
+of 3 to 4 ms (0.1-0.2%), which the real runs neither confirm nor contradict.
+
+Phantora and the predictor differ by 0.7% in both modes (Phantora lower) and are both 8.4% to
+9.2% below real. Real peak memory 34,332 and 34,312 MiB.
