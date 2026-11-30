@@ -97,6 +97,55 @@ Config: his `real-test/pronet1-qwen0.8.json` with global batch 8, sequence lengt
 Pro6000 node of 5 GPUs, and `overlap_p2p_comm` false or true. Nothing in his repositories was
 modified; the run used a separate clone.
 
+### Inside the last-stage tail (2026-11-30)
+
+The 308 ms sits in the two profile entries after the decoder layers. Per microbatch, TP 2,
+context 8,192, forward + backward. Phantora: charged time per rank from the replay event log of
+`20261129-132132-ovl-24-212-e2879a1a` (all 4 iterations, divided by 32 microbatches), split by
+whether an operation's tensor shapes contain the per-rank vocabulary size 124,160.
+
+| Part of the last stage | Predictor (ms) | Phantora (ms) | How Phantora's number is obtained |
+|---|---:|---:|---|
+| Final norm + MTP block (his entry 25, `layer_norm_mtp`) | 10.27 | about 7.3 | stage 2 minus stage 0, operations without a vocabulary-sized tensor (stage 0 holds the same 8-layer mix plus the embedding) |
+| Output projections + losses, main and MTP heads (his entry 26, `output_projection`) | 63.48 | 103.19 | operations with a vocabulary-sized tensor on a stage 2 rank |
+| Difference in the projections + losses | | +39.7 | 8 x 39.7 = 318 ms per step, the whole gap |
+
+Phantora's 103.19 ms by operation (two calls of each per microbatch, one per head):
+
+| Operation on the [8192, 1, 124160] logits | ms per microbatch |
+|---|---:|
+| Projection forward, matmul [8192,1,1024] x [1024,124160] | 14.67 |
+| Projection backward, two matmuls (input and weight gradients) | 32.20 |
+| Loss: cast to float32 | 8.92 |
+| Loss: exp | 11.09 |
+| Loss: sum over vocabulary | 5.09 |
+| Loss: div_ | 11.09 |
+| Loss: mul_ | 11.09 |
+| Loss: cast back to bf16 | 8.03 |
+| Weight-gradient adds | 1.02 |
+
+So about 47 ms is the two projections and about 55 ms is the cross-entropy, computed as
+separate full passes over a 4 GB float32 logits tensor per head.
+
+What his entry 26 contains, from his profiler source (`ult-trainer/Linus/profile_qwen.py` and
+`aggregate_profiles.py`, local copy last changed 2026-09-07, may not be his current version):
+forward = every output-projection call (MTP and main) plus both losses; backward = projection
+backward plus both losses plus unattributed remainder. So it does count two projections and two
+losses. The earlier "one projection and loss instead of two" hypothesis is not supported.
+
+Likely cause (inferred from configuration, not measured): **the loss implementation differs.**
+His Qwen3.5-0.8B recipe sets `cross_entropy_loss_fusion = True`, `cross_entropy_fusion_impl = "te"`
+(`ult-trainer/Linus/qwen35_800m_text_recipe.py:111-112`), a fused cross-entropy. Our harness
+(`tests/test_megatron.py`) never sets it, so Megatron's default unfused vocabulary-parallel
+cross-entropy runs, in the simulation and in our real gpu01 runs alike. His forward for two
+projections and two losses is 24.9 ms; Phantora charges 14.7 ms for the two projections alone
+and about 36 ms for the forward loss passes. If so, most of the gap is a workload difference
+(different loss code), not a modelling error on either side.
+
+Not yet done: confirm with his raw per-component profile (requested 2026-11-30); run our harness
+with fused cross-entropy, real and simulated, and see whether the tail drops by about 40 ms per
+microbatch.
+
 ### Splitting the gap: inputs vs schedule model (2026-11-29)
 
 His schedule model (`calculate_iteration_time_with_comm`, PP 3, 8 microbatches) run locally with
@@ -213,11 +262,18 @@ DP 1, PP 1, micro-batch 1, 8 microbatches, on gpu01's two GPUs
 
 | Context length | Real (ms) | Phantora (ms) | Phantora vs real | Predictor (ms) | Predictor vs real |
 |---:|---:|---:|---:|---:|---:|
-| 8,192 | 2651.774 | 2220.720 | -16.3% | not yet run | |
-| 16,384 | 5716.638 | 4829.553 | -15.5% | not yet run | |
-| 24,576 | 9405.486 | 8703.209 | -7.5% | not yet run | |
+| 8,192 | 2651.774 | 2220.720 | -16.3% | 1940.343 | -26.8% |
+| 16,384 | 5716.638 | 4829.553 | -15.5% | 4014.374 | -29.8% |
+| 24,576 | 9405.486 | 8703.209 | -7.5% | no profile at this length | |
 
-Asking Zhuocong for the predictor's number on these three is the cheapest way to get a
+Predictor column added 2026-11-30, run locally (recipe above: `gpu-ip` `main` `76646fc`, one
+stage holding layer entries 0-26 at TP 2, one 2-GPU Pro6000 node, his profiles for 8,192 and
+16,384; there is no 24,576 profile). The predictor excludes the optimizer step. **These rows are
+not a like-for-like test of the predictor**: his profile was taken with fused cross-entropy and
+our real runs use Megatron's unfused loss (see "Inside the last-stage tail" above), so the real
+runs do more work per microbatch than his profile describes.
+
+(Written 2026-11-28, before the predictor could be run locally:) Asking Zhuocong for the predictor's number on these three is the cheapest way to get a
 three-way comparison with ground truth. They are single-stage, so they test compute cost and
 TP communication, not pipeline scheduling. The 2-GPU pipeline cases with real data use
 reduced-depth presets (`0.8b-l4`, `0.8b-l12`), which the predictor's launcher does not accept
