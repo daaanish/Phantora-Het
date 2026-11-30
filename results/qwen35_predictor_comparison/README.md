@@ -43,6 +43,20 @@ times from `20261128-234251-utp-24-212-phases-d32419ad` (Megatron phase timers, 
 | Phantora | 1504.645 | none (needs 5 GPUs) |
 | Predictor minus Phantora | -326.880 (-21.7%) | |
 
+**Update 2026-11-30: the two rows above time different loss code.** The predictor's profile
+uses Transformer Engine's fused cross-entropy; the Phantora run above used Megatron's unfused
+loss. With the same loss simulated in Phantora (`run.sh --te-ce`, run
+`20261130-160406-tesim-24-212-te-5bb9e598`, commit `5bb9e59`; method in
+[`../qwen35_fused_cross_entropy/README.md`](../qwen35_fused_cross_entropy/README.md)):
+
+| Loss | Predictor (ms) | Phantora (ms) | Predictor minus Phantora |
+|---|---:|---:|---:|
+| Phantora unfused (2026-11-28, row above) | 1177.765 | 1504.645 | -326.880 (-21.7%) |
+| Both Transformer Engine fused (2026-11-30) | 1177.765 | 1171.360 | +6.405 (+0.5%) |
+
+Blocking P2P in both. No real reference (needs 5 GPUs). The sections below were written before
+this and analyse the unfused-loss gap.
+
 Microbatch counts match (8). The predictor excludes the optimizer step; Phantora's optimizer
 and embedding-gradient sync come to about 12 ms per step.
 
@@ -334,8 +348,17 @@ same configuration with Transformer Engine's fused loss, the loss his profile ti
 | Real, unfused loss | 2,627.354 | |
 | Phantora (simulates the unfused loss) | 2,224.083 | -15.3% |
 
-Each tool is compared with the real run of the loss it describes. Phantora has no number for
-the Transformer Engine loss yet, and the predictor excludes the optimizer step.
+Each tool is compared with the real run of the loss it describes. The predictor excludes the
+optimizer step.
+
+With the Transformer Engine loss simulated in Phantora as well (2026-11-30, run
+`20261130-160020-tesim-24-te-5bb9e598`; real is the mean of 3 runs):
+
+| Context 8,192, TP 2 x DP 1 x PP 1, Transformer Engine fused loss | Step (ms) | vs real |
+|---|---:|---:|
+| Real | 2,149.776 | |
+| Predictor | 1,940.343 | -9.74% |
+| Phantora | 1,890.787 | -12.05% |
 
 Predictor column added 2026-11-30, run locally (recipe above: `gpu-ip` `main` `76646fc`, one
 stage holding layer entries 0-26 at TP 2, one 2-GPU Pro6000 node, his profiles for 8,192 and

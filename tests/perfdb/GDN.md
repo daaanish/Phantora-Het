@@ -24,6 +24,15 @@ profiler can decode these with `struct.unpack('>d', bytes.fromhex(text[4:]))[0]`
 JSON field order and alternate equivalent decimal spellings cannot create misses.
 `tests/assets/qwen_hybrid_keys.json` is the shared Python/Rust protocol fixture.
 
+`te_cross_entropy` (added 2026-11-30) is a fourth operation on the same channel: Transformer
+Engine's fused cross-entropy (`tests/third_party/te_cross_entropy`, version 2.9.0). One input,
+the logits `[d0, d1, vocabulary shard]`; no options; the output and the incoming backward
+gradient are float32 `[d0, d1]`. The profiler calls it as Megatron does
+(`parallel_cross_entropy(logits, labels, 0.0, False, None, -100, False)`) on one GPU with no
+process group; the TP all-gather between its two kernels is simulated separately by the
+stand-in. Its rows share the provenance record above, which has no field for the Transformer
+Engine version. Coverage counts it per rank but no expected count is planned for it.
+
 Missing timings have no synthetic estimate. Discovery charges zero, marks results
 INVALID, and writes `<db>.missing/gdn.missing.csv` with columns `key,status` and
 status `missing`, plus `gdn.status.json`. With no DB configured the directory is
