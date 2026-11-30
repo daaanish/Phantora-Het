@@ -1,0 +1,64 @@
+op_group,real_gpu_activities,real_gpu_ms,phantora_events,phantora_charged_ms,shortfall_ms,real_over_charged,phantora_status
+sub_,48,87.448,0,0.000,87.448,,unmapped_compute
+add_,3224,53.360,1952,4.984,48.376,10.706,modeled_compute
+mul,8392,141.771,9392,98.664,43.107,1.437,modeled_compute
+max,32,42.096,0,0.000,42.096,,unmapped_compute
+add,2032,13.083,3432,32.976,-19.893,0.397,modeled_compute
+to (dtype conversion),5106,175.770,3474,158.767,17.003,1.107,modeled
+silu_backward,280,14.716,344,4.328,10.388,3.400,modeled_compute
+"fused GDN (conv, l2norm, chunk)",3744,191.585,1152,184.032,7.553,1.041,modeled
+pow,625,0.902,1377,8.441,-7.539,0.107,modeled_compute
+cat,912,56.529,920,49.672,6.857,1.138,modeled_compute
+torch.compile region,368,5.863,0,0.000,5.863,,
+contiguous,1016,63.349,1072,57.600,5.749,1.100,modeled_compute
+div,680,12.883,744,7.208,5.675,1.787,modeled_compute
+embedding_backward,336,5.190,0,0.000,5.190,,unmapped_compute
+silu,280,7.198,344,3.784,3.414,1.902,modeled_compute
+device memcpy,994,10.642,1058,7.320,3.322,1.454,modeled
+matmul/linear,2472,795.100,2472,791.864,3.236,1.004,modeled
+_foreach_lerp_,21,3.060,0,0.000,3.060,,unmapped_compute
+_foreach_addcdiv_,22,4.023,2,1.030,2.993,3.906,modeled_compute
+_foreach_sqrt,21,2.118,0,0.000,2.118,,unmapped_compute
+_foreach_div_,21,2.094,0,0.000,2.094,,unmapped_compute
+_foreach_mul_,42,4.116,4,2.028,2.088,2.030,modeled_compute
+_foreach_add_,21,2.088,0,0.000,2.088,,unmapped_compute
+_foreach_addcmul_,22,3.067,2,1.017,2.050,3.015,modeled_compute
+slice_backward,448,1.963,0,0.000,1.963,,unmapped_compute
+linalg_vector_norm,242,1.672,0,0.000,1.672,,unmapped_compute
+copy_,242,1.534,0,0.000,1.534,,unmapped_compute
+div_,40,87.423,24,88.712,-1.289,0.985,modeled_compute
+sum,1624,66.193,1736,65.568,0.625,1.010,modeled_compute
+device memset,1110,0.611,0,0.000,0.611,,
+sigmoid,144,0.222,200,0.816,-0.594,0.272,modeled_compute
+sigmoid_backward,144,0.235,200,0.760,-0.525,0.309,modeled_compute
+flash attention backward,280,120.642,56,120.176,0.466,1.004,modeled
+flash attention forward,56,38.766,56,38.304,0.462,1.012,modeled
+zero_,1,0.459,0,0.000,0.459,,unmapped_compute
+neg,512,0.950,512,0.512,0.438,1.855,modeled_compute
+index_put_,80,0.374,0,0.000,0.374,,unmapped_compute
+index_put,16,0.334,0,0.000,0.334,,unmapped_compute
+cos,112,0.320,0,0.000,0.320,,unmapped_compute
+rsqrt,624,1.003,688,0.688,0.315,1.458,modeled_compute
+mul_,40,88.402,24,88.712,-0.310,0.997,modeled_compute
+sin,112,0.270,0,0.000,0.270,,unmapped_compute
+index,32,0.208,0,0.000,0.208,,unmapped_compute
+softplus_backward,144,0.330,144,0.144,0.186,2.294,modeled_compute
+embedding,16,0.173,0,0.000,0.173,,unmapped_compute
+softplus,144,0.284,144,0.144,0.140,1.971,modeled_compute
+exp,176,88.951,160,88.832,0.119,1.001,modeled_compute
+square,624,7.212,688,7.120,0.092,1.013,modeled_compute
+roll,32,0.065,0,0.000,0.065,,unmapped_compute
+sub,48,0.064,0,0.000,0.064,,unmapped_compute
+lt,32,0.051,0,0.000,0.051,,unmapped_compute
+mean,624,5.321,688,5.368,-0.047,0.991,modeled_compute
+__or__,32,0.043,0,0.000,0.043,,unmapped_compute
+ge,32,0.043,0,0.000,0.043,,unmapped_compute
+fill_,32,0.037,0,0.000,0.037,,unmapped_compute
+arange,32,0.035,0,0.000,0.035,,unmapped_device_only
+ones_like,24,0.026,0,0.000,0.026,,unmapped_compute
+log,16,0.020,0,0.000,0.020,,unmapped_compute
+rsub,16,0.017,0,0.000,0.017,,unmapped_compute
+ones,8,0.011,0,0.000,0.011,,unmapped_device_only
+flatten_dense_tensors,1,0.002,0,0.000,0.002,,unmapped_compute
+zeros,2,0.002,0,0.000,0.002,,unmapped_device_only
+dropout,0,0.000,416,0.000,0.000,,modeled_compute

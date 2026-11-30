@@ -186,9 +186,19 @@ Two things the raw file shows that matter for later comparisons:
   differ by layer type (GDN 1.08, full attention 1.73), so it was produced differently. Whether
   its per-layer backward times are measured or apportioned is not known.
 
-Not yet done: run our harness with fused cross-entropy, real and simulated, and see whether the
-tail drops by about 40 ms per microbatch. Until then the real TP 2, PP 1 rows below compare the
-predictor against runs that used the unfused loss.
+Checked on gpu01 the same day ([`../qwen35_fused_cross_entropy/README.md`](../qwen35_fused_cross_entropy/README.md),
+24 layers, MTP 1, context 8,192, TP 2 x DP 1 x PP 1):
+
+- Megatron's native fused loss saves only 4.7 ms per microbatch on real GPUs and nothing in
+  Phantora. It is not the Transformer Engine implementation his profile used (not installed on
+  gpu01), so this does not test his 14.4 ms.
+- A traced real run shows the unfused loss costs at least what Phantora charges: `exp`, `div_`,
+  `mul_` and `sum` match within 1%, and `sub_` and `max` (129.5 ms per step) are not charged at
+  all. Roughly 70 ms per microbatch real against his 14.4 ms fused.
+
+So the gap is between two different loss implementations, each tool being roughly consistent
+with the code it describes. The real TP 2, PP 1 rows below compare the predictor against runs
+that used the unfused loss; a like-for-like test needs the Transformer Engine loss on our side.
 
 ### Splitting the gap: inputs vs schedule model (2026-11-29)
 
