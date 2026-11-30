@@ -343,6 +343,7 @@ def main(
     stage_tp=None,
     overlap_p2p=False,
     fused_cross_entropy=False,
+    te_cross_entropy=False,
 ):
     if trace_dir is not None and iterations < 4:
         raise ValueError("Tracing needs at least four iterations (iterations 2 and 3 are traced)")
@@ -491,6 +492,33 @@ def main(
             model_chunk.config.timers = timers
     optim = get_optimizer(model, timers=timers)
 
+    if te_cross_entropy:
+        # Transformer Engine's fused cross-entropy, the loss ult-trainer's Qwen3.5 recipe uses
+        # (cross_entropy_loss_fusion=True, impl "te"). Only its two source files are loaded
+        # (tests/third_party/te_cross_entropy); Megatron keeps believing Transformer Engine is
+        # absent, so nothing but the loss changes. Triton kernels: real GPUs only.
+        if os.environ.get("PHANTORA"):
+            raise RuntimeError("--te_cross_entropy runs Triton kernels and is not simulated yet")
+        import megatron.core.models.common.language_module.language_module as language_module
+        vendored = os.path.join(os.path.dirname(os.path.abspath(__file__)), "third_party", "te_cross_entropy")
+        sys.path.insert(0, vendored)
+        try:
+            from transformer_engine.pytorch.cross_entropy import parallel_cross_entropy
+        finally:
+            sys.path.remove(vendored)
+            for name in [n for n in sys.modules if n == "transformer_engine" or n.startswith("transformer_engine.")]:
+                del sys.modules[name]
+
+        def te_parallel_cross_entropy(logits, labels, tp_group, is_cg_capturable=False):
+            # Megatron's own wrapper (extensions/transformer_engine.py) for TE >= 2.7
+            return parallel_cross_entropy(logits, labels, 0.0, False, tp_group, -100, is_cg_capturable)
+
+        language_module.te_parallel_cross_entropy = te_parallel_cross_entropy
+        for model_chunk in iter_model_chunks(model):
+            model_chunk.config.cross_entropy_loss_fusion = True
+            model_chunk.config.cross_entropy_fusion_impl = "te"
+        if torch.distributed.get_rank() == 0:
+            print("[Phantora] cross-entropy: Transformer Engine 2.9.0 fused (impl te, vendored source)", flush=True)
     if fused_cross_entropy:
         # Megatron's own fused vocabulary-parallel cross-entropy (fusions/fused_cross_entropy.py,
         # torch.compile'd) instead of the default unfused one. ult-trainer's Qwen3.5 recipe uses
@@ -664,6 +692,8 @@ if __name__ == "__main__":
         help="Write torch.profiler traces of iterations 2 (CUDA only) and 3 (CPU+CUDA, shapes) per rank; slows those steps.")
     parser.add_argument("--phase_timings", action="store_true",
         help="Megatron phase timers (excluding iteration 0); synchronizes CUDA, so run as a separate pass.")
+    parser.add_argument("--te_cross_entropy", action="store_true",
+        help="Use Transformer Engine's fused cross-entropy (vendored source, Triton; real GPUs only).")
     parser.add_argument("--fused_cross_entropy", action="store_true",
         help="Use Megatron's native fused cross-entropy (cross_entropy_loss_fusion=True) instead of the unfused default.")
     parser.add_argument("--overlap_p2p", action="store_true",
@@ -730,6 +760,8 @@ if __name__ == "__main__":
     if args.stage_tensor_parallel_sizes is not None and (
             args.hybrid_preset is None or args.virtual_pipeline_model_parallel_size is not None):
         parser.error("--stage_tensor_parallel_sizes requires --hybrid-preset and no virtual pipeline")
+    if args.te_cross_entropy and args.fused_cross_entropy:
+        parser.error("--te_cross_entropy and --fused_cross_entropy are alternatives")
     if args.overlap_p2p and (
             args.pipeline_model_parallel_size < 2 or args.virtual_pipeline_model_parallel_size is not None):
         parser.error("--overlap_p2p requires --pipeline_model_parallel_size > 1 and no virtual pipeline")
@@ -789,5 +821,6 @@ if __name__ == "__main__":
         stage_tp=args.stage_tensor_parallel_sizes,
         overlap_p2p=args.overlap_p2p,
         fused_cross_entropy=args.fused_cross_entropy,
+        te_cross_entropy=args.te_cross_entropy,
     )
     disable_function_tracer()
