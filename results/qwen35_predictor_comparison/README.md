@@ -55,11 +55,24 @@ re-run) and `20261129-132307-ovl-24-212-overlap-e2879a1a`. Details:
 
 | | Blocking P2P (ms) | Overlapped P2P (ms) | Change |
 |---|---:|---:|---:|
-| Predictor | 1177.765 | not yet obtained | |
+| Predictor | 1177.765 | 1175.086 | -2.680 (-0.23%) |
 | Phantora | 1504.641 (1504.645 on 2026-11-28) | 1494.325 | -10.316 (-0.69%) |
+| Predictor minus Phantora | -326.876 (-21.7%) | -319.239 (-21.4%) | |
 
-The predictor reads `overlap_p2p_comm` from the plan (`dp_1f1b.py`); the plan sent on 2026-11-28
-had it false. No real reference for either column.
+No real reference for either column. Both tools predict a saving under 1%; Phantora's is 3.8
+times the predictor's (10.3 ms vs 2.7 ms).
+
+Source of the predictor's overlapped number: Zhuocong, by chat on 2026-11-29: 1,175.086 ms,
+"2.680 ms (0.23%) faster than blocking P2P" (he first repeated the blocking 1,177.765 ms, then
+corrected it). Cross-check: running his `dp_1f1b.calculate_iteration_time_with_comm` locally
+(ult-trainer `3556051`) on the per-stage compute and boundary times he sent on 2026-11-28
+(`predictor_tp212_seq8192.json`) gives 1177.76540996 ms with `overlap_p2p_comm=False`, exactly
+his blocking number, and 1175.08583182 ms with `True`, matching what he reported.
+
+Not yet explained: why the two savings differ. Inputs differ (the predictor charges 0.383 ms per
+boundary transfer, Phantora 0.493 ms) and the predictor's overlap rule (`dp_1f1b.py`, a sender
+may start its next compute while its transfer is outstanding) has not been compared step by step
+with the ported schedule's event order.
 
 ### Per stage, per microbatch
 

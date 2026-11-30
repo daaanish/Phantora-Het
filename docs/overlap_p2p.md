@@ -95,6 +95,6 @@ and every send waits for its matching receive.
 
 ## Still to do
 
-- The predictor's number for configuration 1 of `results/qwen35_predictor_comparison` with
-  `overlap_p2p_comm: true` (Phantora's is recorded there).
+- Explain why Phantora's overlap saving on the TP 2,1,2 configuration (-10.3 ms) is 3.8 times
+  the predictor's (-2.7 ms); both are recorded in `results/qwen35_predictor_comparison`.
 - A real reference where transfers are not negligible (multi-node); gpu01 cannot provide one.
