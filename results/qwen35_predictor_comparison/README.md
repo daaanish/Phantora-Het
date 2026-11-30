@@ -97,10 +97,37 @@ Config: his `real-test/pronet1-qwen0.8.json` with global batch 8, sequence lengt
 Pro6000 node of 5 GPUs, and `overlap_p2p_comm` false or true. Nothing in his repositories was
 modified; the run used a separate clone.
 
-Not yet explained: why the two savings differ. Inputs differ (the predictor charges 0.383 ms per
-boundary transfer, Phantora 0.493 ms) and the predictor's overlap rule (`dp_1f1b.py`, a sender
-may start its next compute while its transfer is outstanding) has not been compared step by step
-with the ported schedule's event order.
+### Splitting the gap: inputs vs schedule model (2026-11-29)
+
+His schedule model (`calculate_iteration_time_with_comm`, PP 3, 8 microbatches) run locally with
+Phantora's per-stage times substituted for his. Phantora's per-stage forward and backward times
+are the phase-timer values in the table below (rounded to 0.01 ms, from the phase-timer run),
+and its transfer time is 0.493 ms per boundary.
+
+| Inputs to his schedule model | Blocking (ms) | Overlapped (ms) | Overlap saving (ms) |
+|---|---:|---:|---:|
+| his compute, his transfer time (his result) | 1177.765 | 1175.086 | -2.680 |
+| his compute, Phantora's transfer time | 1178.978 | 1175.527 | -3.451 |
+| Phantora's compute, his transfer time | 1484.901 | 1482.221 | -2.680 |
+| Phantora's compute, Phantora's transfer time | 1486.113 | 1482.662 | -3.451 |
+| his inputs, only stage 0 from Phantora | 1176.069 | | |
+| his inputs, only stage 1 from Phantora | 1178.490 | | |
+| his inputs, only stage 2 from Phantora | 1485.872 | | |
+| Phantora itself | 1504.641 | 1494.325 | -10.316 |
+
+Blocking step, 326.9 ms gap:
+
+- 308.3 ms is per-stage compute input, and essentially all of it is the last stage (swapping
+  only stage 2 moves his result by 308.1 ms; stages 0 and 1 move it by -1.7 and +0.7 ms).
+- 1.2 ms is the transfer-time input.
+- 18.5 ms remains between his schedule model with Phantora's inputs (1486.113) and Phantora
+  (1504.641). About 12 ms of it is the optimizer step and embedding-gradient sync, which the
+  predictor excludes; about 6.5 ms is not attributed.
+
+Overlap saving: with Phantora's transfer time his model saves 3.451 ms (7 transfers of 0.493 ms),
+Phantora saves 10.316 ms (about 21 transfers' worth). The transfer-time input explains 0.8 ms of
+the 7.6 ms difference; the remaining 6.9 ms is a difference in how the two treat overlap, not
+in inputs. Not yet traced to specific events.
 
 ### Per stage, per microbatch
 
