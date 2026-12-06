@@ -24,7 +24,10 @@ def verify_maps(pid):
             if path.name.startswith(("libtorch", "libc10")) and ".so" in path.name:
                 paths.add(path)
     assert any(path.name.startswith("libtorch_cpu.so") for path in paths), paths
-    assert all(path.is_relative_to(PREFIX / "lib") for path in paths), paths
+    # /proc/<pid>/maps shows resolved paths; the prefix is a symlink when there is no bind mount
+    # (a100/profile_on_pod.sh), so accept the prefix as given or resolved.
+    libs = (PREFIX / "lib", (PREFIX / "lib").resolve())
+    assert all(any(path.is_relative_to(lib) for lib in libs) for path in paths), paths
     print("verified mapped libtorch/libc10:", ", ".join(map(str, sorted(paths))), flush=True)
 
 
