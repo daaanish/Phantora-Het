@@ -11,7 +11,8 @@ import torch
 from qwen_hybrid_config import DEBUG_MODEL, HybridConfig, configure_hybrid_args
 from qwen_hybrid_model import (
     FlashCoreAttention, GDNOutputRMSNorm, QwenRMSNorm, build_hybrid_mtp_spec, build_hybrid_spec,
-    drop_unused_mtp_output_weight, finalize_hybrid_grads, require_hybrid_kernels, transformer_overrides, validate_hybrid_structure,
+    drop_unused_mtp_output_weight, finalize_hybrid_grads, install_gate_replication_backport, require_hybrid_kernels,
+    slice_replicated_gate, transformer_overrides, validate_hybrid_structure,
 )
 
 
@@ -105,6 +106,45 @@ class HybridModelTests(unittest.TestCase):
             grads.append(shard.weight.grad)
         torch.testing.assert_close(full.weight.grad, grads[0] + grads[1])
 
+    def test_gate_replication_backport_slices_gate_like_megatron_slices_query(self):
+        # 0.8B at TP 4 and TP 8: 8 heads, 2 KV groups. Megatron hands every rank the 4 query
+        # heads of its KV group and keeps heads/TP of them; the gate must get the same slice.
+        for tp_size in (4, 8):
+            heads_per_partition, groups = 8 // 2, 2
+            gate = torch.arange(heads_per_partition).view(1, 1, -1, 1).expand(3, 1, -1, 5)
+            kept = []
+            for tp_rank in range(tp_size):
+                part = slice_replicated_gate(gate, heads_per_partition, groups, tp_size, tp_rank)
+                self.assertEqual(part.shape, (3, 1, 8 // tp_size, 5))
+                kept.append(part[0, 0, :, 0].tolist())
+            per_group = tp_size // groups
+            # ranks of one KV group cover its heads once, in order; the next group starts over
+            self.assertEqual(sum(kept[:per_group], []), list(range(heads_per_partition)))
+            self.assertEqual(kept[:per_group], kept[per_group:])
+
+        class Attention:
+            def get_query_key_value_tensors(self, *args, **kwargs):
+                return self.result
+
+        state = SimpleNamespace(get_tensor_model_parallel_rank=lambda: 3)
+        modules = fake_modules({"megatron.core.transformer.attention": {"SelfAttention": Attention}})
+        modules["megatron.core"].parallel_state = state
+        with patch.dict(sys.modules, modules):
+            install_gate_replication_backport()
+            install_gate_replication_backport()   # idempotent
+            attention = Attention()
+            attention.config = SimpleNamespace(num_query_groups=2)
+            attention.num_attention_heads_per_partition = 4
+            query, gate = torch.zeros(3, 1, 1, 5), torch.arange(4.0).view(1, 1, 4, 1).expand(3, 1, 4, 5)
+            attention.world_size, attention.result = 8, (query, "k", "v", gate)
+            out = attention.get_query_key_value_tensors()
+            self.assertEqual(out[3].shape, query.shape)
+            self.assertEqual(out[3][0, 0, 0, 0].item(), 3.0)   # rank 3 of 8: fourth head of group 0
+            attention.result = (query, "k", "v")                # no output gate
+            self.assertEqual(len(attention.get_query_key_value_tensors()), 3)
+            attention.world_size, attention.result = 2, (query, "k", "v", gate)   # TP <= groups: untouched
+            self.assertIs(attention.get_query_key_value_tensors()[3], gate)
+
     def test_simulation_installs_kernel_adapters(self):
         with patch.dict(os.environ, {"PHANTORA": "1"}), \
                 patch("qwen_hybrid_kernels.install_simulation_kernels") as install:
@@ -137,9 +177,11 @@ class HybridModelTests(unittest.TestCase):
             "megatron.core.transformer.transformer_block": {"TransformerBlockSubmodules": SimpleNamespace},
         })
         config = HybridConfig(model=replace(DEBUG_MODEL, num_layers=12), pipeline_parallel_size=2, world_size=2)
-        with patch.dict(sys.modules, modules), patch.dict(os.environ):
+        with patch.dict(sys.modules, modules), patch.dict(os.environ), \
+                patch("qwen_hybrid_model.install_gate_replication_backport") as backport:
             os.environ.pop("PHANTORA", None)
             spec = build_hybrid_spec(config, 1)
+        backport.assert_called_once_with()
         self.assertIs(spec.layer_norm, QwenRMSNorm)
         for layer, (_, kind) in zip(spec.layer_specs, config.pipeline_layers(1)):
             self.assertIs(layer.submodules.input_layernorm, QwenRMSNorm)

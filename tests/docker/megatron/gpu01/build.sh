@@ -1,6 +1,13 @@
 #!/usr/bin/env bash
-# Build one commit of $PH_CLONE. Usage: build.sh [commit-ish]   (default HEAD)
+# Build one commit of $PH_CLONE. Usage: build.sh [--torch-only] [commit-ish]   (default HEAD)
 # Prints the build directory on stdout; progress goes to stderr and build.log.
+#
+# --torch-only with PH_TORCH_ARCH (added 2026-12-05): build only the torch of the commit's
+# pytorch pin for other GPU architectures, e.g. PH_TORCH_ARCH="8.0;12.0" for an A100 (sm_80)
+# plus gpu01's Blackwell. That recompiles every CUDA source of the image's tree (PH_TORCH_JOBS
+# parallel jobs, default 32) and goes to $PH_BUILDS/torch-<pytorch commit>-sm<archs>/; its
+# path is printed. The default build (sm_120 only, incremental) is unchanged and is what
+# run.sh uses; simulation needs no GPU, so only real-GPU stages on another GPU type need this.
 #
 #   $PH_BUILDS/torch-<pytorch commit>/   torch for the commit the pytorch submodule pins,
 #                                        shared by every Phantora-Het commit with that pin
@@ -14,16 +21,22 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 source "$here/paths.sh"
 
+torch_only=0; [[ ${1:-} == --torch-only ]] && { torch_only=1; shift; }
+arch="${PH_TORCH_ARCH:-12.0}" arch_tag=""
+[[ $arch == 12.0 ]] || arch_tag="-sm$(tr -d '.' <<< "$arch" | tr ';' '_')"
+[[ $arch =~ ^[0-9]+\.[0-9](\;[0-9]+\.[0-9])*$ ]] || ph_die "PH_TORCH_ARCH takes e.g. 8.0;12.0"
+[[ -z $arch_tag ]] || (( torch_only )) || ph_die "PH_TORCH_ARCH other than 12.0 needs --torch-only"
 commit=$(git -C "$PH_CLONE" rev-parse --verify "${1:-HEAD}^{commit}")
 out="$PH_BUILDS/$commit"
-if [[ -f "$out/BUILD_OK" ]]; then echo "$out"; exit 0; fi
+if (( ! torch_only )) && [[ -f "$out/BUILD_OK" ]]; then echo "$out"; exit 0; fi
 mkdir -p "$PH_BUILDS"
-lock="$PH_BUILDS/.lock-$commit"
+lock="$PH_BUILDS/.lock-$commit"; (( torch_only )) && lock="$PH_BUILDS/.lock-torch-$commit$arch_tag"
 mkdir "$lock" 2>/dev/null || ph_die "another build of $commit is running (or stale lock $lock)"
 work=$(mktemp -d "$PH_SCRATCH/ph-build-XXXXXX")
 trap 'chmod -R u+w "$work" 2>/dev/null; rm -rf -- "$work"; rmdir "$lock" 2>/dev/null || true' EXIT
 clear() { [[ -e "$1" ]] && chmod -R u+w "$1" && rm -rf -- "$1"; return 0; }
-stage="$PH_BUILDS/.partial-$commit"; clear "$stage"; mkdir -p "$stage/src"
+stage="$PH_BUILDS/.partial-$commit"; (( torch_only )) && stage="$PH_BUILDS/.partial-torchonly-$commit$arch_tag"
+clear "$stage"; mkdir -p "$stage/src"
 export PH_LOG_FILE="$stage/build.log"
 ph_log "build $commit"
 git -C "$PH_CLONE" archive "$commit" | tar -x -C "$stage/src"
@@ -39,7 +52,7 @@ torch_url=$(git -C "$PH_CLONE" config --blob "$commit:.gitmodules" submodule.pyt
 # is recorded in torch.json.
 base_rev=$(sed -n 's/^TORCH_REVISION = "\([0-9a-f]\{40\}\)"$/\1/p' "$stage/src/tests/perfdb/gdn_common.py")
 [[ ${#base_rev} == 40 ]] || ph_die "cannot read TORCH_REVISION from tests/perfdb/gdn_common.py"
-tdir="$PH_BUILDS/torch-$torch_commit"
+tdir="$PH_BUILDS/torch-$torch_commit$arch_tag"
 if [[ ! -f "$tdir/TORCH_OK" ]]; then
     ph_log "torch $torch_commit from $torch_url: copying the image's compiled tree"
     tsrc="$work/pytorch"; mkdir "$tsrc"
@@ -58,28 +71,41 @@ if [[ ! -f "$tdir/TORCH_OK" ]]; then
     [[ -z "$(git -C "$tsrc" diff --name-only -- . "${gitlinks[@]/#/:!}")" ]] || ph_die "tree still differs after checkout"
     git -C "$tsrc" update-ref HEAD "$base_rev"   # what torch.version.git_version will report
     timg=(apptainer exec --cleanenv -B "$work:$work" -B "$tsrc:/phantora/pytorch" "$PH_SIF")
+    if [[ -n $arch_tag ]]; then   # other architectures: reconfigure so every CUDA source is rebuilt for them
+        "${timg[@]}" env -u PYTHONPATH cmake "-DTORCH_CUDA_ARCH_LIST=$arch" /phantora/pytorch/build > "$stage/torch-cmake.log" 2>&1 \
+            || ph_die "cmake reconfigure for $arch failed; see torch-cmake.log"
+    fi
     "${timg[@]}" ninja -C /phantora/pytorch/build -n install > "$stage/torch-ninja-dry-run.log" 2>&1
     steps=$(grep -cE '^\[[0-9]+/[0-9]+\]' "$stage/torch-ninja-dry-run.log" || true)
     cuda=$(grep -E '^\[[0-9]+/[0-9]+\]' "$stage/torch-ninja-dry-run.log" | grep -c 'Building CUDA' || true)
     ph_log "torch dry run: $steps steps, $cuda CUDA compiles"
-    [[ $cuda == 0 ]] || ph_die "torch build would recompile CUDA code; see torch-ninja-dry-run.log"
+    if [[ -z $arch_tag ]]; then
+        [[ $cuda == 0 ]] || ph_die "torch build would recompile CUDA code; see torch-ninja-dry-run.log"
+    else
+        (( cuda > 0 )) || ph_die "reconfigure for $arch recompiles no CUDA code; the architecture list did not take effect"
+    fi
     mkdir -p "$work/wheels" "$work/ccache" "$work/tmp" "$work/home"
     "${timg[@]}" env -u PYTHONPATH GIT_OPTIONAL_LOCKS=0 CCACHE_DIR="$work/ccache" TMPDIR="$work/tmp" \
-        MAX_JOBS=8 CUDA_HOME=/usr/local/cuda USE_CUDA=1 USE_CUDNN=0 USE_CUSPARSELT=0 \
-        BUILD_TEST=1 TORCH_CUDA_ARCH_LIST=12.0 PYTORCH_BUILD_VERSION=2.9.1 PYTORCH_BUILD_NUMBER=1 \
+        MAX_JOBS=$([[ -n $arch_tag ]] && echo "${PH_TORCH_JOBS:-32}" || echo 8) CUDA_HOME=/usr/local/cuda USE_CUDA=1 USE_CUDNN=0 USE_CUSPARSELT=0 \
+        BUILD_TEST=1 TORCH_CUDA_ARCH_LIST="$arch" PYTORCH_BUILD_VERSION=2.9.1 PYTORCH_BUILD_NUMBER=1 \
         /bin/bash -c 'cd /phantora/pytorch && exec python3 -m pip wheel --no-index --no-deps --no-build-isolation --no-cache-dir -v --wheel-dir "$1" .' \
         bash "$work/wheels" > "$stage/torch-wheel.log" 2>&1 || ph_die "torch wheel build failed; see torch-wheel.log"
-    tpart="$PH_BUILDS/.partial-torch-$torch_commit"; clear "$tpart"; mkdir -p "$tpart"
+    tpart="$PH_BUILDS/.partial-torch-$torch_commit$arch_tag"; clear "$tpart"; mkdir -p "$tpart"
     "${timg[@]}" env -u PYTHONPATH TMPDIR="$work/tmp" HOME="$work/home" python3 -m pip --isolated install \
         --no-index --no-deps --no-cache-dir --target "$tpart/torch-deps" "$work"/wheels/torch-*.whl \
         > "$stage/torch-install.log" 2>&1 || ph_die "torch install failed"
     cp "$stage"/torch-*.log "$tpart/"
     git_version=$("${timg[@]}" env -u PYTHONPATH PYTHONPATH="$tpart/torch-deps" python3 -c 'import torch; print(torch.version.git_version)' 2>/dev/null | tail -1)
     [[ $git_version == "$base_rev" ]] || ph_die "built torch reports git_version $git_version, expected $base_rev"
-    python3 - "$tpart/torch.json" "$torch_commit" "$torch_url" "$base_rev" "$(sha256sum "$work"/wheels/torch-*.whl | cut -d' ' -f1)" "${changed[@]}" <<'P'
+    arch_flags=$("${timg[@]}" env -u PYTHONPATH PYTHONPATH="$tpart/torch-deps" python3 -c 'import torch; print(torch._C._cuda_getArchFlags())' 2>/dev/null | tail -1)
+    for a in ${arch//;/ }; do
+        [[ " $arch_flags " == *" sm_${a/./} "* ]] || ph_die "built torch reports CUDA architectures '$arch_flags', expected sm_${a/./}"
+    done
+    python3 - "$tpart/torch.json" "$torch_commit" "$torch_url" "$base_rev" "$(sha256sum "$work"/wheels/torch-*.whl | cut -d' ' -f1)" "$arch_flags" "${changed[@]}" <<'P'
 import json, sys
-path, commit, url, base, wheel, *changed = sys.argv[1:]
+path, commit, url, base, wheel, arch_flags, *changed = sys.argv[1:]
 json.dump(dict(source_commit=commit, url=url, reported_git_version=base, wheel_sha256=wheel,
+               cuda_arch_flags=arch_flags,
                files_taken_from_source_commit=changed,
                note="compiled tree of the base image (base revision) with these files replaced from source_commit"),
           open(path, "w"), indent=1)
@@ -89,6 +115,7 @@ P
     rm -rf -- "$tsrc"
     ph_log "torch ready: $tdir"
 fi
+if (( torch_only )); then clear "$stage"; echo "$tdir"; exit 0; fi
 
 # ---- native simulator ----
 ph_log "native build and unit tests"

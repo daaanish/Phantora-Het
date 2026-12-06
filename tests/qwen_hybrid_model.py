@@ -86,6 +86,41 @@ def require_hybrid_kernels():
         install_simulation_kernels()
 
 
+def slice_replicated_gate(gate, heads_per_partition, groups, tp_size, tp_rank):
+    """The output-gate heads one TP rank owns when TP > KV groups: the same slice Megatron
+    takes from the query (attention.py, step 4 of "num_query_groups < world_size")."""
+    per_group = tp_size // groups
+    size = heads_per_partition // per_group
+    index = tp_rank % per_group
+    return gate[:, :, index * size:(index + 1) * size, :]
+
+
+def install_gate_replication_backport():
+    """Megatron Core 0.16.0 with attention_output_gate and TP > num_query_groups slices the
+    query to this rank's heads but leaves the gate at all heads of the KV group, so
+    _apply_output_gate fails (gate.view(*x.shape)). Later Megatron slices the gate the same
+    way (ult-trainer's vendored 0.19, get_query_key_value_tensors); this applies that slice.
+    A no-op when TP <= num_query_groups, i.e. for every run before 2026-12-05."""
+    from megatron.core import parallel_state
+    from megatron.core.transformer.attention import SelfAttention
+    if getattr(SelfAttention, "_qh_gate_backport", False):
+        return
+    original = SelfAttention.get_query_key_value_tensors
+
+    def get_query_key_value_tensors(self, *args, **kwargs):
+        out = original(self, *args, **kwargs)
+        if len(out) != 4 or self.config.num_query_groups >= self.world_size:
+            return out
+        query, key, value, gate = out
+        if gate.shape[2] != query.shape[2]:   # not already sliced by a newer Megatron
+            gate = slice_replicated_gate(gate, self.num_attention_heads_per_partition, self.config.num_query_groups,
+                                         self.world_size, parallel_state.get_tensor_model_parallel_rank())
+        return query, key, value, gate
+
+    SelfAttention.get_query_key_value_tensors = get_query_key_value_tensors
+    SelfAttention._qh_gate_backport = True
+
+
 def transformer_overrides(workload):
     model = workload.model
     return dict(
@@ -107,6 +142,7 @@ def transformer_overrides(workload):
 
 def build_hybrid_spec(workload, pp_rank):
     require_hybrid_kernels()
+    install_gate_replication_backport()
     from causal_conv1d import causal_conv1d_fn
     if not callable(causal_conv1d_fn):
         raise RuntimeError("hybrid requires the fused causal_conv1d implementation")
