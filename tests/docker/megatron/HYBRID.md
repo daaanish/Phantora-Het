@@ -1,5 +1,19 @@
 # Opt-in hybrid replay runner
 
+**Status (2026-11-28).** This file is the migration record and the Docker/strict-replay runbook,
+written 2026-11-14 to 2026-11-16. Its numbers are for Qwen3.5-0.8B, 24 layers, no MTP, unfused
+attention, TP 2 at the context lengths stated; they are kept as recorded. Later work is not
+repeated here:
+
+- gpu01 runs (since 2026-11-17): [gpu01/README.md](gpu01/README.md).
+- Since then: `cat`/`contiguous` handlers with traced layouts (QH-07u), the MTP layer (QH-07w,
+  on by default in `gpu01/run.sh` since 2026-11-22), PP and DP in the gpu01 workflow (QH-07x–z),
+  flash attention (QH-07ab), the A14 and A15 profiler fixes, and the MTP + PP fix (`b8bd065`).
+- Current numbers and open items: "Status" at the top of the
+  [tracker](../../../QWEN_HYBRID_TRACKER.md); per-study tables in `results/` at the repository root.
+- The 9B preset still exists in code and in the commands below, but 9B is out of scope since
+  2026-11-22; the Docker commands below have not been run.
+
 ## Migration record
 
 ### 1. Original Phantora

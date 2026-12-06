@@ -20,6 +20,7 @@
 # a new run directory, and the database starts empty, so it only ever holds this GPU's timings.
 #
 # Env: QH_CUDA_ARCH (default sm_80), QH_EXP_ITERS (default 2), PH_TIMEOUT (seconds, default 7200),
+# QH_GDN_CHUNK (fused GDN keys per profiler call, default 8; see gpu01/profile_inside.sh),
 # PH_GPU_INDEX (which GPU to use on a machine with several, e.g. the gpu01 dry run; default: the
 # machine must have exactly one).
 set -euo pipefail
@@ -103,12 +104,13 @@ glog=$!
 trap 'kill "$glog" 2>/dev/null || true' EXIT
 rc=0; t0=$SECONDS
 CUDA_VISIBLE_DEVICES="$gpu_uuid" QH_TORCH_REVISION="$torch_rev" QH_GPU_NAME="$gpu_name" QH_CUDA_ARCH="$arch" QH_KERNEL_ARCHS="$kernel_archs" \
-QH_EXP_ITERS="${QH_EXP_ITERS:-2}" \
+QH_EXP_ITERS="${QH_EXP_ITERS:-2}" QH_GDN_CHUNK="${QH_GDN_CHUNK:-8}" \
     timeout -k 15 "${PH_TIMEOUT:-7200}" bash /qh-src/tests/docker/megatron/gpu01/profile_inside.sh > "$p/profile.log" 2>&1 || rc=$?
 kill "$glog" 2>/dev/null || true
 echo "$rc" > "$p/exit"
 log "profile exit $rc ($((SECONDS - t0)) s)"
 python3 /qh-src/tests/docker/megatron/gpu01/merge.py "$run" > "$p/merge.log" 2>&1 || die "merge failed; see $p/merge.log"
 log "merge: $(cat "$p/merge.log")"
+[[ -f $p/gdn-chunks/failed.csv ]] && log "fused GDN: $(($(wc -l < "$run/db/gdn.csv") - 1)) rows in the database, $(($(wc -l < "$p/gdn-chunks/failed.csv") - 1)) keys failed (profile/gdn-chunks/failed.csv)"
 log "database: $run/db ($(($(wc -l < "$run/db/compute.csv") - 1)) compute rows). Copy $run back before stopping the pod."
 exit "$rc"
