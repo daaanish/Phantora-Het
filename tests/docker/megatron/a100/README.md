@@ -54,6 +54,22 @@ Limits of this list:
 
 Empty database: `gpu01:~/Phantora/a100/empty-db` (headers only).
 
+### Plans whose first and last stage differ in TP (tried 2026-12-05, not working)
+
+ult-trainer unties the embeddings for such plans (`train_from_plan.py`, `untie_embeddings` ->
+`model.share_embeddings_and_output_weights=false`). Commit `ea54ed2` applied the same rule
+(`HybridConfig.tie_embeddings`); the simulation then hangs before the first step, so the
+commit was reverted and such layouts are rejected again.
+
+What the hang looks like (TP 1,2, PP 2, layers 21,3, context 2,048, 3 ranks, run
+`20261205-215336-a100k-dbg2-1x21-2x3-a96b1618`; stacks from `kill -USR1`, saved in
+`gpu01:~/Phantora/a100/keygrid-20261205-untied/hang-stacks-1x21-2x3.log`): one rank is inside
+`DistributedOptimizer.__init__` creating a CUDA tensor (`optimizer.py:485`), the other two have
+finished their dense optimizer and wait in the second `all_gather_object` of
+`get_megatron_optimizer` (`__init__.py:647`, the real Gloo metadata group). Which rank is which,
+and why the first one's CUDA call does not return, is not established. Layouts with equal end
+TPs (e.g. 4,8,4) and uniform TP with the same 21,3 split do not hang.
+
 ## Step 3: builds for the A100
 
 ```bash
