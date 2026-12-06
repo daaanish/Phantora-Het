@@ -204,8 +204,18 @@ class _ModuleProxy:
         return getattr(self._module, name)
 
 
-def initialize_uneven_model_parallel(topology, **kwargs):
+def initialize_uneven_model_parallel(topology, tie_embeddings=True, **kwargs):
     """Megatron Core 0.16.0 initialize_model_parallel with per-stage TP groups.
+
+    tie_embeddings=False (first and last stage at different TP): the embedding group becomes
+    this rank alone. Megatron syncs the word embedding between the first stage and the stage
+    that owns MTP or the tied output weight with all-reduces on the embedding group (once at
+    model setup, then on the gradients every step), which needs equal shard shapes and one
+    group per rank. With different end TPs neither holds: a first-stage rank sits in several
+    lanes with different last-stage partners, and the shards are vocab/TP rows each. ult-trainer
+    uses its single-rank CP group as the embedding group in that case (Megatron-Bridge
+    initialize.py, _normalize_mpu_process_groups), so the syncs become no-ops and the MTP
+    stage's embedding copy is a parameter of its own. Same here.
 
     Runs the stock function with its RankGenerator replaced. Its divisibility checks assume
     world = TP * PP * DP, so for this call only parallel_state sees a world size of PP * DP
@@ -251,6 +261,12 @@ def initialize_uneven_model_parallel(topology, **kwargs):
     rank = torch.distributed.get_rank()
     parallel_state.set_pipeline_model_parallel_rank(topology.stage_of(rank))
     parallel_state.set_pipeline_model_parallel_world_size(pp)
+
+    if not tie_embeddings:
+        parallel_state._EMBEDDING_GROUP = parallel_state.get_context_parallel_group()
+        parallel_state._EMBEDDING_GLOBAL_RANKS = [rank]
+        if torch.distributed.get_process_group_ranks(parallel_state._EMBEDDING_GROUP) != [rank]:
+            raise RuntimeError("uneven TP: expected a single-rank CP group for untied embeddings")
 
     if parallel_state.get_tensor_model_parallel_world_size() != topology.tp_size_of(rank):
         raise RuntimeError("uneven TP: Megatron's TP group size does not match the topology")

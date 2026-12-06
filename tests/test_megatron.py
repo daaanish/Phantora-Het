@@ -371,7 +371,8 @@ def main(
         # is this rank's own stage TP size.
         from uneven_tp import Topology, initialize_uneven_model_parallel
         topology = Topology.from_stage_tp(stage_tp, hybrid_config.data_parallel_size)
-        initialize_uneven_model_parallel(topology, create_gloo_process_groups=False)
+        initialize_uneven_model_parallel(topology, tie_embeddings=hybrid_config.tie_embeddings,
+                                         create_gloo_process_groups=False)
         tensor_parallel_size = topology.tp_size_of(rank)
         print(f"UNEVEN_TP rank={rank} stage={topology.stage_of(rank)} tp={tensor_parallel_size} "
               f"stage_tp={list(topology.stage_tp)} dp={topology.data_parallel_size}", flush=True)
