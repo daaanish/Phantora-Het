@@ -11,7 +11,7 @@ tdir=$(cd "${1:?usage: build_causal.sh <torch-dir>}" && pwd)
 [[ -f $tdir/TORCH_OK ]] || ph_die "$tdir is not a finished torch build"
 [[ ! -e $tdir/causal-deps ]] || { echo "$tdir/causal-deps"; exit 0; }
 version=1.5.3.post1   # the pin in tests/perfdb/gdn_common.py
-arch=$(python3 -c 'import json,sys; print(";".join(a[3:-1] + "." + a[-1] for a in json.load(open(sys.argv[1]))["cuda_arch_flags"].split()))' "$tdir/torch.json")
+arch=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["cuda_arch_list"])' "$tdir/torch.json")
 work=$(mktemp -d "$PH_SCRATCH/ph-causal-XXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 mkdir -p "$work"/{wheels,tmp,home,target}

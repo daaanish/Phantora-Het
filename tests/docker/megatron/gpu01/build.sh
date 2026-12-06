@@ -97,15 +97,23 @@ if [[ ! -f "$tdir/TORCH_OK" ]]; then
     cp "$stage"/torch-*.log "$tpart/"
     git_version=$("${timg[@]}" env -u PYTHONPATH PYTHONPATH="$tpart/torch-deps" python3 -c 'import torch; print(torch.version.git_version)' 2>/dev/null | tail -1)
     [[ $git_version == "$base_rev" ]] || ph_die "built torch reports git_version $git_version, expected $base_rev"
-    arch_flags=$("${timg[@]}" env -u PYTHONPATH PYTHONPATH="$tpart/torch-deps" python3 -c 'import torch; print(torch._C._cuda_getArchFlags())' 2>/dev/null | tail -1)
+    # Architectures: counted from the kernel images inside libtorch_cuda.so. The string torch
+    # itself reports (torch.cuda.get_arch_list) stayed "sm_120" in the first sm_80 build although
+    # every CUDA source was compiled for both (2026-12-05, cause not found), so it is recorded
+    # but not trusted. A stale string only makes torch warn that the GPU is unsupported.
+    arch_flags=$("${timg[@]}" env -u PYTHONPATH PYTHONPATH="$tpart/torch-deps" LD_LIBRARY_PATH="$tpart/torch-deps/torch/lib:/usr/local/python3.11.9/lib:/usr/local/cuda/lib64" \
+        python3 -c 'import torch; print(torch._C._cuda_getArchFlags())' 2>/dev/null | tail -1)
+    cubins=$("${timg[@]}" cuobjdump -lelf "$tpart/torch-deps/torch/lib/libtorch_cuda.so" 2>/dev/null | grep -o 'sm_[0-9]*' | sort | uniq -c | awk '{printf "%s%s:%s", (NR>1?",":""), $2, $1}')
+    ph_log "torch kernel images in libtorch_cuda.so: $cubins; torch reports '$arch_flags'"
     for a in ${arch//;/ }; do
-        [[ " $arch_flags " == *" sm_${a/./} "* ]] || ph_die "built torch reports CUDA architectures '$arch_flags', expected sm_${a/./}"
+        [[ ",$cubins" == *",sm_${a/./}:"* ]] || ph_die "libtorch_cuda.so has no sm_${a/./} kernel images ($cubins)"
     done
-    python3 - "$tpart/torch.json" "$torch_commit" "$torch_url" "$base_rev" "$(sha256sum "$work"/wheels/torch-*.whl | cut -d' ' -f1)" "$arch_flags" "${changed[@]}" <<'P'
+    python3 - "$tpart/torch.json" "$torch_commit" "$torch_url" "$base_rev" "$(sha256sum "$work"/wheels/torch-*.whl | cut -d' ' -f1)" "$arch_flags" "$arch" "$cubins" "${changed[@]}" <<'P'
 import json, sys
-path, commit, url, base, wheel, arch_flags, *changed = sys.argv[1:]
+path, commit, url, base, wheel, arch_flags, arch, cubins, *changed = sys.argv[1:]
 json.dump(dict(source_commit=commit, url=url, reported_git_version=base, wheel_sha256=wheel,
-               cuda_arch_flags=arch_flags,
+               cuda_arch_list=arch, kernel_images=dict((k, int(v)) for k, v in (x.split(":") for x in cubins.split(","))),
+               reported_arch_flags=arch_flags,
                files_taken_from_source_commit=changed,
                note="compiled tree of the base image (base revision) with these files replaced from source_commit"),
           open(path, "w"), indent=1)

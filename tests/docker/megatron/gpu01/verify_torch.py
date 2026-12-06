@@ -35,7 +35,9 @@ def verify_torch():
     assert torch.__version__ == "2.9.1", torch.__version__
     assert torch.version.git_version == REVISION, torch.version.git_version
     assert torch.version.cuda == "12.8", torch.version.cuda
-    assert ARCH in torch._C._cuda_getArchFlags().split(), torch._C._cuda_getArchFlags()
+    # QH_KERNEL_ARCHS: architectures build.sh found kernel images for in libtorch_cuda.so; used when
+    # the string torch reports is stale (the sm_80 build, see build.sh). Default: torch's own string.
+    assert ARCH in (os.environ.get("QH_KERNEL_ARCHS") or torch._C._cuda_getArchFlags()).split(), torch._C._cuda_getArchFlags()
     assert callable(torch.profiler.enable_function_tracer)
     print("verified torch:", torch.__file__, torch.__version__, torch.version.git_version,
           torch.version.cuda, torch._C._cuda_getArchFlags(), flush=True)

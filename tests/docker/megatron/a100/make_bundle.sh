@@ -31,7 +31,8 @@ import json, sys, datetime, socket
 path, commit, tdir, keys = sys.argv[1:]
 torch = json.load(open(tdir + "/torch.json"))
 json.dump(dict(commit=commit, torch_dir=tdir, torch_source_commit=torch["source_commit"],
-               torch_reported_git_version=torch["reported_git_version"], torch_cuda_arch_flags=torch["cuda_arch_flags"],
+               torch_reported_git_version=torch["reported_git_version"], torch_cuda_arch_list=torch["cuda_arch_list"],
+               torch_kernel_images=torch["kernel_images"], torch_reported_arch_flags=torch["reported_arch_flags"],
                causal=json.load(open(tdir + "/causal.json")), keys_dir=keys,
                made=datetime.datetime.now().isoformat(timespec="seconds"), host=socket.gethostname()),
           open(path, "w"), indent=1)

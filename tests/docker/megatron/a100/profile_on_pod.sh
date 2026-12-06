@@ -68,6 +68,9 @@ printf '# Phantora performance database\n\n- **GPU:** %s\n- **Schema version:** 
     "$gpu_name" "$(basename "$run")" > "$run/db/manifest.md"
 
 torch_rev=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["torch_reported_git_version"])' "$bundle/bundle.json")
+# architectures with kernel images in the bundle's libtorch_cuda.so, as build.sh counted them
+kernel_archs=$(python3 -c 'import json,sys; print(" ".join(json.load(open(sys.argv[1]))["torch_kernel_images"]))' "$bundle/bundle.json")
+[[ " $kernel_archs " == *" $arch "* ]] || die "the bundle's torch has kernel images for '$kernel_archs', not $arch"
 python3 - "$run/pod.json" "$bundle/bundle.json" "$gpu_name" "$arch" <<'P'
 import json, subprocess, sys
 out, bundle, gpu, arch = sys.argv[1:]
@@ -84,7 +87,7 @@ nvidia-smi --query-gpu=timestamp,index,clocks.sm,clocks.mem,power.draw,temperatu
 glog=$!
 trap 'kill "$glog" 2>/dev/null || true' EXIT
 rc=0; t0=$SECONDS
-CUDA_VISIBLE_DEVICES=0 QH_TORCH_REVISION="$torch_rev" QH_GPU_NAME="$gpu_name" QH_CUDA_ARCH="$arch" \
+CUDA_VISIBLE_DEVICES=0 QH_TORCH_REVISION="$torch_rev" QH_GPU_NAME="$gpu_name" QH_CUDA_ARCH="$arch" QH_KERNEL_ARCHS="$kernel_archs" \
 QH_EXP_ITERS="${QH_EXP_ITERS:-2}" \
     timeout -k 15 "${PH_TIMEOUT:-7200}" bash /qh-src/tests/docker/megatron/gpu01/profile_inside.sh > "$p/profile.log" 2>&1 || rc=$?
 kill "$glog" 2>/dev/null || true

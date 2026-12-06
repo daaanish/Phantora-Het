@@ -1,0 +1,129 @@
+run.sh a100k-k2-tp1-pp1dp1-te --preset 0.8b --seq 2048 --pp 1 --dp 1 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 1 --te-ce
+run.sh a100k-k2-tp1-pp2dp2-te --preset 0.8b --seq 2048 --pp 2 --dp 2 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 1 --te-ce
+run.sh a100k-k2-tp1-pp1dp1-unf --preset 0.8b --seq 2048 --pp 1 --dp 1 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 1
+run.sh a100k-k2-tp1-pp2dp2-unf --preset 0.8b --seq 2048 --pp 2 --dp 2 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 1
+run.sh a100k-k2-tp2-pp1dp1-te --preset 0.8b --seq 2048 --pp 1 --dp 1 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 2 --te-ce
+run.sh a100k-k2-tp2-pp2dp2-te --preset 0.8b --seq 2048 --pp 2 --dp 2 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 2 --te-ce
+run.sh a100k-k2-tp2-pp1dp1-unf --preset 0.8b --seq 2048 --pp 1 --dp 1 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 2
+run.sh a100k-k2-tp2-pp2dp2-unf --preset 0.8b --seq 2048 --pp 2 --dp 2 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 2
+run.sh a100k-k2-tp4-pp1dp1-te --preset 0.8b --seq 2048 --pp 1 --dp 1 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 4 --te-ce
+run.sh a100k-k2-tp4-pp2dp2-te --preset 0.8b --seq 2048 --pp 2 --dp 2 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 4 --te-ce
+run.sh a100k-k2-tp4-pp1dp1-unf --preset 0.8b --seq 2048 --pp 1 --dp 1 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 4
+run.sh a100k-k2-tp4-pp2dp2-unf --preset 0.8b --seq 2048 --pp 2 --dp 2 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 4
+run.sh a100k-k2-tp8-pp1dp1-te --preset 0.8b --seq 2048 --pp 1 --dp 1 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 8 --te-ce
+run.sh a100k-k2-tp8-pp2dp2-te --preset 0.8b --seq 2048 --pp 2 --dp 2 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 8 --te-ce
+run.sh a100k-k2-tp8-pp1dp1-unf --preset 0.8b --seq 2048 --pp 1 --dp 1 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 8
+run.sh a100k-k2-tp8-pp2dp2-unf --preset 0.8b --seq 2048 --pp 2 --dp 2 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 8
+run.sh a100k-k8-tp1-pp1dp1-te --preset 0.8b --seq 8192 --pp 1 --dp 1 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 1 --te-ce
+run.sh a100k-k8-tp1-pp2dp2-te --preset 0.8b --seq 8192 --pp 2 --dp 2 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 1 --te-ce
+run.sh a100k-k8-tp1-pp1dp1-unf --preset 0.8b --seq 8192 --pp 1 --dp 1 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 1
+run.sh a100k-k8-tp1-pp2dp2-unf --preset 0.8b --seq 8192 --pp 2 --dp 2 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 1
+run.sh a100k-k8-tp2-pp1dp1-te --preset 0.8b --seq 8192 --pp 1 --dp 1 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 2 --te-ce
+run.sh a100k-k8-tp2-pp2dp2-te --preset 0.8b --seq 8192 --pp 2 --dp 2 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 2 --te-ce
+run.sh a100k-k8-tp2-pp1dp1-unf --preset 0.8b --seq 8192 --pp 1 --dp 1 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 2
+run.sh a100k-k8-tp2-pp2dp2-unf --preset 0.8b --seq 8192 --pp 2 --dp 2 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 2
+run.sh a100k-k8-tp4-pp1dp1-te --preset 0.8b --seq 8192 --pp 1 --dp 1 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 4 --te-ce
+run.sh a100k-k8-tp4-pp2dp2-te --preset 0.8b --seq 8192 --pp 2 --dp 2 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 4 --te-ce
+run.sh a100k-k8-tp4-pp1dp1-unf --preset 0.8b --seq 8192 --pp 1 --dp 1 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 4
+run.sh a100k-k8-tp4-pp2dp2-unf --preset 0.8b --seq 8192 --pp 2 --dp 2 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 4
+run.sh a100k-k8-tp8-pp1dp1-te --preset 0.8b --seq 8192 --pp 1 --dp 1 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 8 --te-ce
+run.sh a100k-k8-tp8-pp2dp2-te --preset 0.8b --seq 8192 --pp 2 --dp 2 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 8 --te-ce
+run.sh a100k-k8-tp8-pp1dp1-unf --preset 0.8b --seq 8192 --pp 1 --dp 1 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 8
+run.sh a100k-k8-tp8-pp2dp2-unf --preset 0.8b --seq 8192 --pp 2 --dp 2 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 8
+run.sh a100k-k16-tp1-pp1dp1-te --preset 0.8b --seq 16384 --pp 1 --dp 1 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 1 --te-ce
+run.sh a100k-k16-tp1-pp2dp2-te --preset 0.8b --seq 16384 --pp 2 --dp 2 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 1 --te-ce
+run.sh a100k-k16-tp1-pp1dp1-unf --preset 0.8b --seq 16384 --pp 1 --dp 1 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 1
+run.sh a100k-k16-tp1-pp2dp2-unf --preset 0.8b --seq 16384 --pp 2 --dp 2 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 1
+run.sh a100k-k16-tp2-pp1dp1-te --preset 0.8b --seq 16384 --pp 1 --dp 1 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 2 --te-ce
+run.sh a100k-k16-tp2-pp2dp2-te --preset 0.8b --seq 16384 --pp 2 --dp 2 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 2 --te-ce
+run.sh a100k-k16-tp2-pp1dp1-unf --preset 0.8b --seq 16384 --pp 1 --dp 1 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 2
+run.sh a100k-k16-tp2-pp2dp2-unf --preset 0.8b --seq 16384 --pp 2 --dp 2 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 2
+run.sh a100k-k16-tp4-pp1dp1-te --preset 0.8b --seq 16384 --pp 1 --dp 1 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 4 --te-ce
+run.sh a100k-k16-tp4-pp2dp2-te --preset 0.8b --seq 16384 --pp 2 --dp 2 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 4 --te-ce
+run.sh a100k-k16-tp4-pp1dp1-unf --preset 0.8b --seq 16384 --pp 1 --dp 1 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 4
+run.sh a100k-k16-tp4-pp2dp2-unf --preset 0.8b --seq 16384 --pp 2 --dp 2 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 4
+run.sh a100k-k16-tp8-pp1dp1-te --preset 0.8b --seq 16384 --pp 1 --dp 1 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 8 --te-ce
+run.sh a100k-k16-tp8-pp2dp2-te --preset 0.8b --seq 16384 --pp 2 --dp 2 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 8 --te-ce
+run.sh a100k-k16-tp8-pp1dp1-unf --preset 0.8b --seq 16384 --pp 1 --dp 1 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 8
+run.sh a100k-k16-tp8-pp2dp2-unf --preset 0.8b --seq 16384 --pp 2 --dp 2 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 8
+run.sh a100k-k32-tp1-pp1dp1-te --preset 0.8b --seq 32768 --pp 1 --dp 1 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 1 --te-ce
+run.sh a100k-k32-tp1-pp2dp2-te --preset 0.8b --seq 32768 --pp 2 --dp 2 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 1 --te-ce
+run.sh a100k-k32-tp1-pp1dp1-unf --preset 0.8b --seq 32768 --pp 1 --dp 1 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 1
+run.sh a100k-k32-tp1-pp2dp2-unf --preset 0.8b --seq 32768 --pp 2 --dp 2 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 1
+run.sh a100k-k32-tp2-pp1dp1-te --preset 0.8b --seq 32768 --pp 1 --dp 1 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 2 --te-ce
+run.sh a100k-k32-tp2-pp2dp2-te --preset 0.8b --seq 32768 --pp 2 --dp 2 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 2 --te-ce
+run.sh a100k-k32-tp2-pp1dp1-unf --preset 0.8b --seq 32768 --pp 1 --dp 1 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 2
+run.sh a100k-k32-tp2-pp2dp2-unf --preset 0.8b --seq 32768 --pp 2 --dp 2 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 2
+run.sh a100k-k32-tp4-pp1dp1-te --preset 0.8b --seq 32768 --pp 1 --dp 1 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 4 --te-ce
+run.sh a100k-k32-tp4-pp2dp2-te --preset 0.8b --seq 32768 --pp 2 --dp 2 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 4 --te-ce
+run.sh a100k-k32-tp4-pp1dp1-unf --preset 0.8b --seq 32768 --pp 1 --dp 1 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 4
+run.sh a100k-k32-tp4-pp2dp2-unf --preset 0.8b --seq 32768 --pp 2 --dp 2 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 4
+run.sh a100k-k32-tp8-pp1dp1-te --preset 0.8b --seq 32768 --pp 1 --dp 1 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 8 --te-ce
+run.sh a100k-k32-tp8-pp2dp2-te --preset 0.8b --seq 32768 --pp 2 --dp 2 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 8 --te-ce
+run.sh a100k-k32-tp8-pp1dp1-unf --preset 0.8b --seq 32768 --pp 1 --dp 1 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 8
+run.sh a100k-k32-tp8-pp2dp2-unf --preset 0.8b --seq 32768 --pp 2 --dp 2 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 8
+run.sh a100k-k64-tp1-pp1dp1-te --preset 0.8b --seq 65536 --pp 1 --dp 1 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 1 --te-ce
+run.sh a100k-k64-tp1-pp2dp2-te --preset 0.8b --seq 65536 --pp 2 --dp 2 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 1 --te-ce
+run.sh a100k-k64-tp1-pp1dp1-unf --preset 0.8b --seq 65536 --pp 1 --dp 1 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 1
+run.sh a100k-k64-tp1-pp2dp2-unf --preset 0.8b --seq 65536 --pp 2 --dp 2 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 1
+run.sh a100k-k64-tp2-pp1dp1-te --preset 0.8b --seq 65536 --pp 1 --dp 1 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 2 --te-ce
+run.sh a100k-k64-tp2-pp2dp2-te --preset 0.8b --seq 65536 --pp 2 --dp 2 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 2 --te-ce
+run.sh a100k-k64-tp2-pp1dp1-unf --preset 0.8b --seq 65536 --pp 1 --dp 1 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 2
+run.sh a100k-k64-tp2-pp2dp2-unf --preset 0.8b --seq 65536 --pp 2 --dp 2 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 2
+run.sh a100k-k64-tp4-pp1dp1-te --preset 0.8b --seq 65536 --pp 1 --dp 1 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 4 --te-ce
+run.sh a100k-k64-tp4-pp2dp2-te --preset 0.8b --seq 65536 --pp 2 --dp 2 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 4 --te-ce
+run.sh a100k-k64-tp4-pp1dp1-unf --preset 0.8b --seq 65536 --pp 1 --dp 1 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 4
+run.sh a100k-k64-tp4-pp2dp2-unf --preset 0.8b --seq 65536 --pp 2 --dp 2 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 4
+run.sh a100k-k64-tp8-pp1dp1-te --preset 0.8b --seq 65536 --pp 1 --dp 1 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 8 --te-ce
+run.sh a100k-k64-tp8-pp2dp2-te --preset 0.8b --seq 65536 --pp 2 --dp 2 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 8 --te-ce
+run.sh a100k-k64-tp8-pp1dp1-unf --preset 0.8b --seq 65536 --pp 1 --dp 1 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 8
+run.sh a100k-k64-tp8-pp2dp2-unf --preset 0.8b --seq 65536 --pp 2 --dp 2 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 8
+run.sh a100k-k128-tp1-pp1dp1-te --preset 0.8b --seq 131072 --pp 1 --dp 1 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 1 --te-ce
+run.sh a100k-k128-tp1-pp2dp2-te --preset 0.8b --seq 131072 --pp 2 --dp 2 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 1 --te-ce
+run.sh a100k-k128-tp1-pp1dp1-unf --preset 0.8b --seq 131072 --pp 1 --dp 1 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 1
+run.sh a100k-k128-tp1-pp2dp2-unf --preset 0.8b --seq 131072 --pp 2 --dp 2 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 1
+run.sh a100k-k128-tp2-pp1dp1-te --preset 0.8b --seq 131072 --pp 1 --dp 1 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 2 --te-ce
+run.sh a100k-k128-tp2-pp2dp2-te --preset 0.8b --seq 131072 --pp 2 --dp 2 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 2 --te-ce
+run.sh a100k-k128-tp2-pp1dp1-unf --preset 0.8b --seq 131072 --pp 1 --dp 1 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 2
+run.sh a100k-k128-tp2-pp2dp2-unf --preset 0.8b --seq 131072 --pp 2 --dp 2 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 2
+run.sh a100k-k128-tp4-pp1dp1-te --preset 0.8b --seq 131072 --pp 1 --dp 1 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 4 --te-ce
+run.sh a100k-k128-tp4-pp2dp2-te --preset 0.8b --seq 131072 --pp 2 --dp 2 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 4 --te-ce
+run.sh a100k-k128-tp4-pp1dp1-unf --preset 0.8b --seq 131072 --pp 1 --dp 1 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 4
+run.sh a100k-k128-tp4-pp2dp2-unf --preset 0.8b --seq 131072 --pp 2 --dp 2 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 4
+run.sh a100k-k128-tp8-pp1dp1-te --preset 0.8b --seq 131072 --pp 1 --dp 1 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 8 --te-ce
+run.sh a100k-k128-tp8-pp2dp2-te --preset 0.8b --seq 131072 --pp 2 --dp 2 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 8 --te-ce
+run.sh a100k-k128-tp8-pp1dp1-unf --preset 0.8b --seq 131072 --pp 1 --dp 1 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 8
+run.sh a100k-k128-tp8-pp2dp2-unf --preset 0.8b --seq 131072 --pp 2 --dp 2 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 8
+run.sh a100k-opt-tp1-pp3 --preset 0.8b --seq 2048 --pp 3 --dp 1 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 1 --te-ce
+run.sh a100k-opt-tp2-pp3 --preset 0.8b --seq 2048 --pp 3 --dp 1 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 2 --te-ce
+run.sh a100k-opt-tp4-pp3 --preset 0.8b --seq 2048 --pp 3 --dp 1 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 4 --te-ce
+run.sh a100k-opt-tp8-pp3 --preset 0.8b --seq 2048 --pp 3 --dp 1 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 8 --te-ce
+run.sh a100k-opt-tp1-pp4 --preset 0.8b --seq 2048 --pp 4 --dp 1 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 1 --te-ce
+run.sh a100k-opt-tp2-pp4 --preset 0.8b --seq 2048 --pp 4 --dp 1 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 2 --te-ce
+run.sh a100k-opt-tp4-pp4 --preset 0.8b --seq 2048 --pp 4 --dp 1 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 4 --te-ce
+run.sh a100k-opt-tp8-pp4 --preset 0.8b --seq 2048 --pp 4 --dp 1 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 8 --te-ce
+run.sh a100k-opt-tp1-pp6 --preset 0.8b --seq 2048 --pp 6 --dp 1 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 1 --te-ce
+run.sh a100k-opt-tp2-pp6 --preset 0.8b --seq 2048 --pp 6 --dp 1 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 2 --te-ce
+run.sh a100k-opt-tp4-pp6 --preset 0.8b --seq 2048 --pp 6 --dp 1 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 4 --te-ce
+run.sh a100k-opt-tp8-pp6 --preset 0.8b --seq 2048 --pp 6 --dp 1 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 8 --te-ce
+run.sh a100k-opt-tp1-pp8 --preset 0.8b --seq 2048 --pp 8 --dp 1 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 1 --te-ce
+run.sh a100k-opt-tp2-pp8 --preset 0.8b --seq 2048 --pp 8 --dp 1 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 2 --te-ce
+run.sh a100k-opt-tp4-pp8 --preset 0.8b --seq 2048 --pp 8 --dp 1 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 4 --te-ce
+run.sh a100k-opt-tp8-pp8 --preset 0.8b --seq 2048 --pp 8 --dp 1 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 8 --te-ce
+run.sh a100k-opt-tp1-pp12 --preset 0.8b --seq 2048 --pp 12 --dp 1 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 1 --te-ce
+run.sh a100k-opt-tp2-pp12 --preset 0.8b --seq 2048 --pp 12 --dp 1 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 2 --te-ce
+run.sh a100k-opt-tp4-pp12 --preset 0.8b --seq 2048 --pp 12 --dp 1 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 4 --te-ce
+run.sh a100k-opt-tp8-pp12 --preset 0.8b --seq 2048 --pp 12 --dp 1 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 8 --te-ce
+run.sh a100k-plan-8x5-8x12-8x7 --preset 0.8b --seq 2048 --pp 3 --dp 1 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 8 --stage-layers 5,12,7 --te-ce
+run.sh a100k-plan-4x5-8x12-4x7 --preset 0.8b --seq 2048 --pp 3 --dp 1 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --stage-tp 4,8,4 --stage-layers 5,12,7 --te-ce
+run.sh a100k-plan-8x8-8x16 --preset 0.8b --seq 2048 --pp 2 --dp 1 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 8 --stage-layers 8,16 --te-ce
+run.sh a100k-plan-4x8-4x16 --preset 0.8b --seq 2048 --pp 2 --dp 1 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 4 --stage-layers 8,16 --te-ce
+run.sh a100k-plan-8x12-8x12 --preset 0.8b --seq 2048 --pp 2 --dp 1 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 8 --stage-layers 12,12 --te-ce
+run.sh a100k-plan-8x5-4x8-8x11 --preset 0.8b --seq 2048 --pp 3 --dp 1 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --stage-tp 8,4,8 --stage-layers 5,8,11 --te-ce
+run.sh a100k-plan-4x5-4x8-4x11 --preset 0.8b --seq 2048 --pp 3 --dp 1 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 4 --stage-layers 5,8,11 --te-ce
+run.sh a100k-plan-8x6-4x9-8x9 --preset 0.8b --seq 2048 --pp 3 --dp 1 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --stage-tp 8,4,8 --stage-layers 6,9,9 --te-ce
+run.sh a100k-plan-4x6-4x9-4x9 --preset 0.8b --seq 2048 --pp 3 --dp 1 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 4 --stage-layers 6,9,9 --te-ce
+run.sh a100k-plan-8x2-4x6-4x8-8x8 --preset 0.8b --seq 2048 --pp 4 --dp 1 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --stage-tp 8,4,4,8 --stage-layers 2,6,8,8 --te-ce
+run.sh a100k-plan-2x2-4x6-4x8-2x8 --preset 0.8b --seq 2048 --pp 4 --dp 1 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --stage-tp 2,4,4,2 --stage-layers 2,6,8,8 --te-ce
+run.sh a100k-plan-1x21-1x3 --preset 0.8b --seq 2048 --pp 2 --dp 1 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 1 --stage-layers 21,3 --te-ce
+run.sh a100k-plan-2x21-2x3 --preset 0.8b --seq 2048 --pp 2 --dp 1 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --tp 2 --stage-layers 21,3 --te-ce
