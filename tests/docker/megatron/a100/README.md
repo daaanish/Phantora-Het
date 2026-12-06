@@ -54,21 +54,34 @@ Limits of this list:
 
 Empty database: `gpu01:~/Phantora/a100/empty-db` (headers only).
 
-### Plans whose first and last stage differ in TP (tried 2026-12-05, not working)
+### Plans whose first and last stage differ in TP (working since commit `bb85d0c`, 2026-12-05)
 
-ult-trainer unties the embeddings for such plans (`train_from_plan.py`, `untie_embeddings` ->
-`model.share_embeddings_and_output_weights=false`). Commit `ea54ed2` applied the same rule
-(`HybridConfig.tie_embeddings`); the simulation then hangs before the first step, so the
-commit was reverted and such layouts are rejected again.
+Most of Zhuocong's A100 plans are like this (e.g. TP 4,8,8). Two things from ult-trainer are
+ported:
 
-What the hang looks like (TP 1,2, PP 2, layers 21,3, context 2,048, 3 ranks, run
-`20261205-215336-a100k-dbg2-1x21-2x3-a96b1618`; stacks from `kill -USR1`, saved in
-`gpu01:~/Phantora/a100/keygrid-20261205-untied/hang-stacks-1x21-2x3.log`): one rank is inside
-`DistributedOptimizer.__init__` creating a CUDA tensor (`optimizer.py:485`), the other two have
-finished their dense optimizer and wait in the second `all_gather_object` of
-`get_megatron_optimizer` (`__init__.py:647`, the real Gloo metadata group). Which rank is which,
-and why the first one's CUDA call does not return, is not established. Layouts with equal end
-TPs (e.g. 4,8,4) and uniform TP with the same 21,3 split do not hang.
+1. Untie the embeddings (`train_from_plan.py`, `untie_embeddings` ->
+   `share_embeddings_and_output_weights=false`): `HybridConfig.tie_embeddings`. The last stage
+   then has its own 248,320 x 1,024 output weight (about 254M parameters more).
+2. Make the embedding group the rank's own single-rank group (Megatron-Bridge `initialize.py`,
+   `_normalize_mpu_process_groups`): `initialize_uneven_model_parallel(tie_embeddings=False)`.
+
+Without the second, the simulation hung before the first step (commit `ea54ed2`, reverted in
+`118cc13`, reapplied in `5f2990a`). Cause: with MTP the last stage keeps a copy of the word
+embedding, and Megatron all-reduces it with the first stage's at model setup on the embedding
+group. With different end TPs the shards differ in size (simulator log: `NcclAllReduce` of
+254,279,680 vs 127,139,840 elements at TP 1,2) and a first-stage rank belongs to several
+lanes, so one rank's all-reduce never completes and its next `cudaStreamSynchronize` blocks.
+Stacks and logs: `gpu01:~/Phantora/a100/hang-debug/`. Consequence, as in ult-trainer: the MTP
+stage's embedding copy is not kept equal to the input embedding in these layouts.
+
+Runs after the fix (commit `bb85d0c`): all 12 `a100k-planx-*` discoveries exit 0 (his 6
+differing-end layouts at contexts 2,048 and 131,072). They add 18 optimizer keys to the union.
+One of them with real timings: TP 4,8,8, layers 5/12/7, PP 3, DP 1, 20 GPUs, MTP 1, context
+131,072, micro-batch 1, 8 microbatches per step, Transformer Engine loss, untied embeddings,
+Blackwell database from the gpu01 dry run: Phantora step 19,111.575 ms
+(`runs/20261205-222828-planx-4x5-8x12-8x7-k128-blackwell-bb85d0cb`; simulation only, no
+real reference; his plan uses DP 4, this check used DP 1). The replay equals the discovery
+step to the digit although 3 optimizer keys were added in between; not looked into.
 
 ## Step 3: builds for the A100
 
@@ -116,12 +129,12 @@ the GPU named in every row and the pod run directory and commit recorded.
 |---|---|
 | TP 4 and TP 8 for 0.8B (Megatron KV replication + gate backport) | simulate on gpu01; no real-GPU run exists for TP above 2. `results/qwen35_tp4_tp8/README.md` |
 | Key discovery | done: 129 of 129 runs exit 0 at commit `a16281a` (`gpu01:~/Phantora/runs/*-a100k-*`, driver and logs in `~/Phantora/a100/keygrid-20261205/`) |
-| Key union | `gpu01:~/Phantora/a100/keys-20261205/`: 3,528 compute, 83 memcpy, 192 fused GDN keys (`union.json` lists every run) |
+| Key union | `gpu01:~/Phantora/a100/keys-20261205b/`: 3,546 compute, 83 memcpy, 192 fused GDN keys from 141 runs (`union.json` lists every run). `keys-20261205/` is the first union (129 runs, 3,528 compute), the one the full dry runs used |
 | Torch for sm_80 + sm_120 | built: `gpu01:~/Phantora/builds/torch-4b9e62de...-sm80_120` (16 minutes). `libtorch_cuda.so` holds 397 sm_80 and 410 sm_120 kernel images (and 4 sm_100) |
 | causal-conv1d for it | built: `causal-deps/` in that directory |
 | `profile_on_pod.sh` | dry-run on gpu01 inside the stock `nvidia/cuda:12.8.0-devel-ubuntu22.04` image as (mapped) root, GPU 1, `QH_CUDA_ARCH=sm_120`: 236 compute, 18 memcpy, 8 fused GDN keys in 148 s (`~/Phantora/a100/dryrun-gpu01-20261205-203947-dryrun-gpu01`); its database replays with the usual 14 zero keys (`runs/20261205-204225-a100dry-replay-k2-tp2-te-a16281a8`, 489.366 ms: 24 layers, MTP 1, context 2,048, TP 2, Blackwell timings). |
 | Full key list, dry run on gpu01 (Blackwell, GPU 1, stock CUDA image) | first try `20261205-205939-fullkeys-gpu01-blackwell`, 680 s: fused GDN stored nothing (3 `te_cross_entropy` keys out of memory, then 61 keys refused with 2 of 20 iterations captured). With `QH_GDN_CHUNK=8` (commit `4d075b9`), `20261205-211532-fullkeys2-gpu01-blackwell`, 932 s: 3,461 of 3,511 compute keys stored (44 `ConvDType` and 6 `Dropout` time zero; 11 more dropped out of memory, 60 to 121 GiB), 83 of 83 memcpy, 189 of 192 fused GDN (the 3 `te_cross_entropy` keys at contexts 65,536 and 131,072 with TP 1 or 2 do not fit in 96 GB). Both in `gpu01:~/Phantora/a100/dryruns/`; the second is also a Blackwell database for these configurations |
-| Bundle to copy to the pod | `gpu01:~/Phantora/a100/bundle-4d075b9-20261205` (3.6 GB) |
+| Bundle to copy to the pod | `gpu01:~/Phantora/a100/bundle-bb85d0c-20261205` (commit `bb85d0c`, key union `keys-20261205b`). The 18 keys added since the full dry run are optimizer keys of the same kinds and were not dry-run separately |
 | Anything on an A100 | not run. The sm_80 kernel images cannot be executed on gpu01 |
 | Network model for A100 nodes | not decided; replay still uses gpu01's `netconfig.toml` |
 
