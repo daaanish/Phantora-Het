@@ -127,12 +127,27 @@ class HybridConfigTests(unittest.TestCase):
     def test_partition_and_head_divisibility(self):
         for model, kwargs in (
             (replace(DEBUG_MODEL, num_layers=5), {"pipeline_parallel_size": 2}),
-            (replace(DEBUG_MODEL, num_query_groups=1), {"tensor_parallel_size": 2}),
             (replace(DEBUG_MODEL, linear_num_key_heads=1), {"tensor_parallel_size": 2}),
             (replace(DEBUG_MODEL, ffn_hidden_size=769), {"tensor_parallel_size": 2}),
         ):
             with self.subTest(model=model), self.assertRaises(ValueError):
                 HybridConfig(model=model, world_size=2, **kwargs)
+
+    def test_tp_above_kv_groups_uses_megatron_kv_replication(self):
+        # 0.8B: 8 heads, 2 KV groups. TP 4 and 8 are multiples of the group count, so Megatron
+        # replicates the KV group per rank; the per-rank weight shards stay whole.
+        model = HYBRID_PRESETS["0.8b"]
+        for tp in (4, 8):
+            with self.subTest(tp=tp):
+                config = HybridConfig(model=model, tensor_parallel_size=tp, world_size=tp)
+                self.assertEqual(config.stage_tp_sizes, (tp,))
+        config = HybridConfig(model=model, tensor_parallel_size=8, pipeline_parallel_size=3, world_size=20,
+                              pipeline_stage_layers=(6, 8, 10), stage_tensor_parallel_sizes=(8, 4, 8))
+        self.assertEqual(config.stage_tp_sizes, (8, 4, 8))
+        with self.assertRaisesRegex(ValueError, "num_attention_heads must be divisible by TP"):
+            HybridConfig(model=model, tensor_parallel_size=16, world_size=16)
+        # one KV group at TP 2 (rejected before 2026-12-05) is the same replication case
+        HybridConfig(model=replace(DEBUG_MODEL, num_query_groups=1), tensor_parallel_size=2, world_size=2)
 
     def test_model_head_and_rotary_constraints(self):
         for kwargs in ({"num_query_groups": 3}, {"linear_num_value_heads": 7},

@@ -2,7 +2,8 @@
 
 Usage: python3 verify_torch.py            verify this process
        python3 verify_torch.py <pid>      verify another process's mapped libtorch
-Env:   QH_TORCH_PREFIX (default /qh-torch), QH_TORCH_REVISION (required git_version).
+Env:   QH_TORCH_PREFIX (default /qh-torch), QH_TORCH_REVISION (required git_version),
+       QH_CUDA_ARCH (default sm_120, gpu01's Blackwell; sm_80 for an A100).
 Adapted from the QH-02 exact-gate verify_torch.py; only the prefix and revision moved to env.
 """
 import os
@@ -11,6 +12,7 @@ import sys
 
 PREFIX = Path(os.environ.get("QH_TORCH_PREFIX", "/qh-torch")) / "torch"
 REVISION = os.environ["QH_TORCH_REVISION"]
+ARCH = os.environ.get("QH_CUDA_ARCH") or "sm_120"
 
 
 def verify_maps(pid):
@@ -33,7 +35,7 @@ def verify_torch():
     assert torch.__version__ == "2.9.1", torch.__version__
     assert torch.version.git_version == REVISION, torch.version.git_version
     assert torch.version.cuda == "12.8", torch.version.cuda
-    assert "sm_120" in torch._C._cuda_getArchFlags(), torch._C._cuda_getArchFlags()
+    assert ARCH in torch._C._cuda_getArchFlags().split(), torch._C._cuda_getArchFlags()
     assert callable(torch.profiler.enable_function_tracer)
     print("verified torch:", torch.__file__, torch.__version__, torch.version.git_version,
           torch.version.cuda, torch._C._cuda_getArchFlags(), flush=True)

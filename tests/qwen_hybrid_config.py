@@ -191,13 +191,22 @@ class HybridConfig:
             validate_stage_layers(self.pipeline_stage_layers, self.model.num_layers, self.pipeline_parallel_size)
         elif self.model.num_layers % self.pipeline_parallel_size:
             raise ValueError("num_layers must be divisible by PP")
-        # Restrict to whole head shards; replicated KV heads need a separate gate.
+        # Whole shards per TP rank for everything except the full-attention KV groups.
         for name in (
             "hidden_size", "ffn_hidden_size", "vocab_size", "num_attention_heads",
-            "num_query_groups", "linear_num_key_heads", "linear_num_value_heads",
+            "linear_num_key_heads", "linear_num_value_heads",
         ):
             if any(getattr(self.model, name) % tp for tp in set(self.stage_tp_sizes)):
                 raise ValueError(f"{name} must be divisible by TP")
+        # KV groups: whole shards when TP <= groups. When TP > groups (0.8B has 2 groups, so
+        # TP 4 and 8) Megatron's SelfAttention replicates: every rank all-gathers the QKV
+        # projection, keeps one KV group and its own num_attention_heads / TP query heads
+        # (megatron/core/transformer/attention.py, "num_query_groups < world_size"). That needs
+        # TP to be a multiple of the group count.
+        groups = self.model.num_query_groups
+        for tp in set(self.stage_tp_sizes):
+            if (groups % tp) if tp <= groups else (tp % groups):
+                raise ValueError("num_query_groups must be divisible by TP, or TP a multiple of num_query_groups")
         if self.global_batch_size != self.effective_batch_size:
             raise ValueError("global_batch_size must equal micro_batch_size * gradient_accumulation * DP")
 

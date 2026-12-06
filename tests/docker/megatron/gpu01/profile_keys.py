@@ -1,15 +1,16 @@
 """Profile missing keys with bench.py CUPTI timing; each aliased exp.out call gets fresh logits.
 
 Run inside the container by profile_inside.sh. Env: QH_SRC (build source, default /qh-src),
-QH_KEYS, QH_OUT, QH_WARMUP, QH_ITERS. Unchanged from the QH-07n..QH-07v profile-all.py
+QH_KEYS, QH_OUT, QH_WARMUP, QH_ITERS, QH_CUDA_ARCH (default sm_120; sm_80 for an A100). Unchanged from the QH-07n..QH-07v profile-all.py
 except that the source root comes from QH_SRC."""
 from pathlib import Path
 import runpy
 import sys
 
+import os
+
 import torch
 
-import os
 root = Path(os.environ.get("QH_SRC", "/qh-src"))
 sys.path.insert(0, str(root / "tests/perfdb"))
 from gdn_profile import assert_real_execution
@@ -17,7 +18,8 @@ import bench
 
 assert_real_execution()
 assert torch.cuda.device_count() == 1
-assert torch.cuda.get_device_capability(0) == (12, 0)
+_arch = os.environ.get("QH_CUDA_ARCH") or "sm_120"   # the GPU must be the architecture the run names
+assert "sm_%d%d" % torch.cuda.get_device_capability(0) == _arch, (torch.cuda.get_device_capability(0), _arch)
 torch.manual_seed(42)
 shared_build = runpy.run_path(str(root / "phantora/phantora/src/qwen_ops.py"))["build"]
 build = bench.build
