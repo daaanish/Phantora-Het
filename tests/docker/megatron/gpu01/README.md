@@ -80,9 +80,12 @@ tests/docker/megatron/gpu01/run.sh <name> --preset 0.8b --seq 8192 --base-db <db
   stage; default Megatron's even split).
 - `--stage-tp 2,1,2` (added 2026-11-28, not yet run on gpu01): uneven TP, one TP size per
   pipeline stage, replacing `--tp`. Powers of two, each dividing the largest; GPUs =
-  DP × sum of the entries. The 0.8B presets tie embeddings, so the first and last entry must be
-  equal (smallest uneven case: PP 3, `2,1,2`, 5 GPUs). That exceeds gpu01's two GPUs, so only
-  the simulated stages can run. Mechanism and limits: `docs/uneven_tp_ult_trainer.md`.
+  DP × sum of the entries. The 0.8B presets tie embeddings, which needs the first and last entry
+  equal (smallest such uneven case: PP 3, `2,1,2`, 5 GPUs). Since 2026-12-05, when they differ
+  the embeddings are untied, as ult-trainer's launcher does: the last stage gets its own
+  248,320 × 1,024 output weight (about 254M parameters more), and `config.json` records
+  `embeddings_untied_by_stage_tp`. Before that such layouts were rejected. Uneven layouts exceed
+  gpu01's two GPUs, so only the simulated stages can run. Mechanism and limits: `docs/uneven_tp_ult_trainer.md`.
 - `--overlap-p2p` (added 2026-11-29): overlap pipeline P2P with backward compute in the 1F1B
   schedule (Zhuocong's `overlap_p2p_comm`, `tests/p2p_overlap.py`). Needs `--pp` > 1. It also
   turns batched P2P off, so on the `--tp` path "on vs off" changes batching as well; on the

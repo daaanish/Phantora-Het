@@ -1,0 +1,12 @@
+run.sh a100k-planx-4x5-8x12-8x7 --preset 0.8b --seq 2048 --pp 3 --dp 1 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --stage-tp 4,8,8 --stage-layers 5,12,7 --te-ce
+run.sh a100k-planx-4x5-8x12-8x7-k128 --preset 0.8b --seq 131072 --pp 3 --dp 1 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --stage-tp 4,8,8 --stage-layers 5,12,7 --te-ce
+run.sh a100k-planx-4x8-8x16 --preset 0.8b --seq 2048 --pp 2 --dp 1 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --stage-tp 4,8 --stage-layers 8,16 --te-ce
+run.sh a100k-planx-4x8-8x16-k128 --preset 0.8b --seq 131072 --pp 2 --dp 1 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --stage-tp 4,8 --stage-layers 8,16 --te-ce
+run.sh a100k-planx-4x5-4x8-8x11 --preset 0.8b --seq 2048 --pp 3 --dp 1 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --stage-tp 4,4,8 --stage-layers 5,8,11 --te-ce
+run.sh a100k-planx-4x5-4x8-8x11-k128 --preset 0.8b --seq 131072 --pp 3 --dp 1 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --stage-tp 4,4,8 --stage-layers 5,8,11 --te-ce
+run.sh a100k-planx-4x6-4x9-8x9 --preset 0.8b --seq 2048 --pp 3 --dp 1 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --stage-tp 4,4,8 --stage-layers 6,9,9 --te-ce
+run.sh a100k-planx-4x6-4x9-8x9-k128 --preset 0.8b --seq 131072 --pp 3 --dp 1 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --stage-tp 4,4,8 --stage-layers 6,9,9 --te-ce
+run.sh a100k-planx-2x2-4x6-4x8-8x8 --preset 0.8b --seq 2048 --pp 4 --dp 1 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --stage-tp 2,4,4,8 --stage-layers 2,6,8,8 --te-ce
+run.sh a100k-planx-2x2-4x6-4x8-8x8-k128 --preset 0.8b --seq 131072 --pp 4 --dp 1 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --stage-tp 2,4,4,8 --stage-layers 2,6,8,8 --te-ce
+run.sh a100k-planx-1x21-2x3 --preset 0.8b --seq 2048 --pp 2 --dp 1 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --stage-tp 1,2 --stage-layers 21,3 --te-ce
+run.sh a100k-planx-1x21-2x3-k128 --preset 0.8b --seq 131072 --pp 2 --dp 1 --stages discovery --base-db ~/Phantora/a100/empty-db --vram-mib 4000000 --sim-log info --stage-tp 1,2 --stage-layers 21,3 --te-ce
