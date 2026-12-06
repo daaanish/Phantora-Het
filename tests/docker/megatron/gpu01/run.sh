@@ -17,8 +17,7 @@
 #                     so the global batch is mb * ga * dp
 #   --stage-layers L  uneven PP split, decoder layers per stage, e.g. 1,3 (default: Megatron's even split)
 #   --stage-tp T      uneven TP, TP size per stage, e.g. 2,1,2 (powers of two; replaces --tp);
-#                     GPUs = DP * sum(T). If the first and last entry differ, the embeddings
-#                     are untied (as ult-trainer does), which adds an output weight to the last stage.
+#                     GPUs = DP * sum(T). Tied embeddings need the first and last entry equal.
 #                     See docs/uneven_tp_ult_trainer.md
 #   --overlap-p2p     overlap pipeline P2P with backward compute in 1F1B (Zhuocong's
 #                     overlap_p2p_comm, ported in tests/p2p_overlap.py; turns batched P2P off).
@@ -120,8 +119,6 @@ json.dump(dict(name="$name", commit="$commit", preset="$preset", sequence_length
                pipeline_parallel_size=$pp, data_parallel_size=$dp,
                pipeline_stage_layers=[int(x) for x in "$stage_layers".split(",")] if "$stage_layers" else None,
                stage_tensor_parallel_sizes=[int(x) for x in "$stage_tp".split(",")] if "$stage_tp" else None,
-               # embeddings are untied when the first and last stage differ in TP (HybridConfig.tie_embeddings)
-               embeddings_untied_by_stage_tp=bool("$stage_tp") and "$stage_tp".split(",")[0] != "$stage_tp".split(",")[-1],
                world_size=$world, iterations=$iters, vram_mib=$vram, mtp_layers=$mtp,
                overlap_p2p_comm=bool("$overlap_p2p"), batch_p2p_comm=not "$overlap_p2p",
                cross_entropy_loss_fusion=bool("$fused_ce"), cross_entropy_fusion_impl="native" if "$fused_ce" else None,

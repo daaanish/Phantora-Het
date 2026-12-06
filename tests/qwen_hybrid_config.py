@@ -168,6 +168,8 @@ class HybridConfig:
             Topology.from_stage_tp(sizes, self.data_parallel_size)
             if self.tensor_parallel_size != max(sizes):
                 raise ValueError("tensor_parallel_size must be the largest stage TP size")
+            if self.model.tie_word_embeddings and sizes[0] != sizes[-1]:
+                raise ValueError("tied embeddings need the first and last stage to use the same TP size")
         if self.world_size != self.data_parallel_size * sum(self.stage_tp_sizes):
             raise ValueError("world_size must equal TP * DP * PP (DP * sum of stage TP sizes with uneven TP)")
         if self.context_parallel_size != 1 or self.expert_parallel_size != 1:
@@ -207,16 +209,6 @@ class HybridConfig:
                 raise ValueError("num_query_groups must be divisible by TP, or TP a multiple of num_query_groups")
         if self.global_batch_size != self.effective_batch_size:
             raise ValueError("global_batch_size must equal micro_batch_size * gradient_accumulation * DP")
-
-    @property
-    def tie_embeddings(self):
-        """Whether the input and output embeddings share one weight in this run. Tying needs the
-        first stage (embedding) and the last (MTP, output) at the same TP. When they differ the
-        weights are untied, as ult-trainer's launcher does (train_from_plan.py, untie_embeddings ->
-        model.share_embeddings_and_output_weights=false): the last stage then holds its own
-        vocab x hidden output weight (0.8B: 248,320 x 1,024, about 254M more parameters)."""
-        sizes = self.stage_tp_sizes
-        return self.model.tie_word_embeddings and sizes[0] == sizes[-1]
 
     @property
     def stage_tp_sizes(self):

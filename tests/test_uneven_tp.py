@@ -112,15 +112,11 @@ class UnevenTPTests(unittest.TestCase):
                               stage_tensor_parallel_sizes=(2, 1, 2), **base)
         self.assertEqual(config.stage_tp_sizes, (2, 1, 2))
         self.assertEqual([config.pipeline_rank(r) for r in range(5)], [0, 0, 1, 2, 2])
-        self.assertTrue(config.tie_embeddings)
-        # first and last stage at different TP: accepted, with the embeddings untied (ult-trainer's rule)
-        untied = HybridConfig(tensor_parallel_size=2, world_size=4, stage_tensor_parallel_sizes=(2, 1, 1), **base)
-        self.assertFalse(untied.tie_embeddings)
         uniform = HybridConfig(tensor_parallel_size=2, world_size=6, **base)
-        self.assertTrue(uniform.tie_embeddings)
         self.assertEqual(uniform.stage_tp_sizes, (2, 2, 2))
         self.assertEqual([uniform.pipeline_rank(r) for r in range(6)], [0, 0, 1, 1, 2, 2])
         for kwargs in (
+            dict(tensor_parallel_size=2, world_size=4, stage_tensor_parallel_sizes=(2, 1, 1)),  # tied embeddings
             dict(tensor_parallel_size=1, world_size=5, stage_tensor_parallel_sizes=(2, 1, 2)),  # TP not the max
             dict(tensor_parallel_size=2, world_size=6, stage_tensor_parallel_sizes=(2, 1, 2)),  # wrong world
             dict(tensor_parallel_size=2, world_size=3, stage_tensor_parallel_sizes=(2, 1)),     # wrong length

@@ -196,7 +196,7 @@ def get_model(
             position_embedding_type=position_embedding_type,
             rotary_base=rotary_base,
             **(dict(rotary_percent=hybrid_config.model.partial_rotary_factor,
-                    share_embeddings_and_output_weights=hybrid_config.tie_embeddings) if hybrid_config is not None else {}),
+                    share_embeddings_and_output_weights=hybrid_config.model.tie_word_embeddings) if hybrid_config is not None else {}),
             # Only passed when MTP is on, so runs without it build GPTModel exactly as before.
             **(dict(mtp_block_spec=mtp_block_spec) if mtp_block_spec is not None else {}),
             pre_process=parallel_state.is_pipeline_first_stage(
