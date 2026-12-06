@@ -74,4 +74,10 @@ if args.plans:
                 run(f"plan-{tag}", 2048, "te", tp=end, pp=len(stages), stage_layers=layers)
             else:
                 run(f"plan-{tag}", 2048, "te", pp=len(stages), stage_tp=stage_tp, stage_layers=layers)
+        if tps[0] != tps[-1]:
+            # Since 2026-12-05 the plan itself runs: embeddings are untied when the end stages differ
+            # in TP, which changes the first and last stage's parameters and so their optimizer keys.
+            tag = "-".join(f"{t}x{n}" for t, n in zip(tps, layers))
+            run(f"planx-{tag}", 2048, "te", pp=len(stages), stage_tp=tps, stage_layers=layers)
+            run(f"planx-{tag}-k128", 131072, "te", pp=len(stages), stage_tp=tps, stage_layers=layers)
 print("\n".join(lines))
