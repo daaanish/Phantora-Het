@@ -4,8 +4,8 @@ Goal: a Phantora timing database for the NVIDIA A100 80 GB, the GPU Zhuocong's l
 target (Qwen3.5-0.8B, context 131,072, 16 to 256 GPUs), from one rented GPU and as little paid
 time as possible.
 
-Status (2026-12-05): scripts written; nothing here has run on an A100 yet. What has and has
-not been run is listed under "State" at the end.
+Status (2026-12-05): steps 1 to 4 are done and the pod script passes a dry run on gpu01.
+Nothing has run on an A100 yet. Details under "State" at the end.
 
 ## How the work is split
 
@@ -98,8 +98,24 @@ the GPU named in every row and the pod run directory and commit recorded.
 
 | Item | State on 2026-12-05 |
 |---|---|
-| TP 4 and TP 8 for 0.8B (Megatron KV replication + gate backport) | TP 4 simulates on gpu01 (run `20261205-195004-tp4chk-24-k8-te-01661224`); no real-GPU run exists for TP above 2 |
-| `build.sh --torch-only` | first build started on gpu01 |
-| `build_causal.sh`, `make_bundle.sh`, `union_keys.py`, `key_grid.py` | written, not run |
-| `profile_on_pod.sh` | written, not run on any GPU |
+| TP 4 and TP 8 for 0.8B (Megatron KV replication + gate backport) | simulate on gpu01; no real-GPU run exists for TP above 2. `results/qwen35_tp4_tp8/README.md` |
+| Key discovery | done: 129 of 129 runs exit 0 at commit `a16281a` (`gpu01:~/Phantora/runs/*-a100k-*`, driver and logs in `~/Phantora/a100/keygrid-20261205/`) |
+| Key union | `gpu01:~/Phantora/a100/keys-20261205/`: 3,528 compute, 83 memcpy, 192 fused GDN keys (`union.json` lists every run) |
+| Torch for sm_80 + sm_120 | built: `gpu01:~/Phantora/builds/torch-4b9e62de...-sm80_120` (16 minutes). `libtorch_cuda.so` holds 397 sm_80 and 410 sm_120 kernel images (and 4 sm_100) |
+| causal-conv1d for it | built: `causal-deps/` in that directory |
+| Bundle | `gpu01:~/Phantora/a100/bundle-bb2defbb-20261205` (3.6 GB, commit `bb2defb`) |
+| `profile_on_pod.sh` | dry-run on gpu01 inside the stock `nvidia/cuda:12.8.0-devel-ubuntu22.04` image as (mapped) root, GPU 1, `QH_CUDA_ARCH=sm_120`: 236 compute, 18 memcpy, 8 fused GDN keys in 148 s (`~/Phantora/a100/dryrun-gpu01-20261205-203947-dryrun-gpu01`); its database replays with the usual 14 zero keys (`runs/20261205-204225-a100dry-replay-k2-tp2-te-a16281a8`, 489.366 ms: 24 layers, MTP 1, context 2,048, TP 2, Blackwell timings). Full key list on gpu01: started 20:59 |
+| Anything on an A100 | not run. The sm_80 kernel images cannot be executed on gpu01 |
 | Network model for A100 nodes | not decided; replay still uses gpu01's `netconfig.toml` |
+
+Open points:
+
+- The torch build reports `sm_120` from `torch.cuda.get_arch_list()` although it was compiled
+  for both architectures (cause not found). torch will warn on an A100 that the GPU is
+  unsupported; the kernel images are there. `verify_torch.py` uses the counted images
+  (`QH_KERNEL_ARCHS`).
+- 13 sm_120 images have no sm_80 counterpart and 4 are sm_100. Which sources they come from
+  is not established (NCCL's device code is a guess). If an operation has no sm_80 image, it
+  fails on the pod with "no kernel image is available"; the profile log would show it.
+- The dry-run warns "profiler captured N of 20 iterations" for some fused GDN keys (the A15
+  short-capture case); not looked into for this run.
