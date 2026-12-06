@@ -696,6 +696,11 @@ def main(
 
 
 if __name__ == "__main__":
+    # kill -USR1 <pid> prints every thread's Python stack to stderr (the rank's log): the way to
+    # see where a hung rank is waiting. No effect unless the signal is sent.
+    import faulthandler
+    import signal
+    faulthandler.register(signal.SIGUSR1, all_threads=True)
     import argparse
     from qwen_hybrid_config import HYBRID_PRESETS
 
