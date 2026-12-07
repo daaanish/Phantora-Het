@@ -151,6 +151,9 @@ impl Coverage {
         } else { self.error("unregistered rank exited".into()); }
     }
 
+    /// Global rank of a registered process.
+    pub fn rank_of(&self, host: &HostId) -> Option<u32> { self.hosts.get(host).copied() }
+
     fn active(&mut self, host: &HostId) -> Option<u32> {
         let rank = self.hosts.get(host).copied();
         if rank.and_then(|id| self.ranks.get(&id)).is_some_and(|r| r.started && !r.finished) { rank }

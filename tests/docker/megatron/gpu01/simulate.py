@@ -51,6 +51,9 @@ parser.add_argument("--sim-log-level", default="info", help="simulator log level
 parser.add_argument("--timeout-s", type=int, default=1500)
 parser.add_argument("--phase-timings", action="store_true",
                     help="run test_megatron.py with --phase_timings (Megatron phase timers; a separate pass)")
+parser.add_argument("--cluster", type=lambda path: Path(path).resolve(), default=None,
+                    help="JSON cluster file (run.sh --cluster): ranks placed on several simulated nodes with "
+                         "the file's intra-node and inter-node rates, instead of one host at the gpu01 loopback rate")
 parser.add_argument("--dry-run", action="store_true")
 args = parser.parse_args()
 
@@ -85,6 +88,36 @@ WORKLOAD = HybridConfig(model=HYBRID_PRESETS[args.preset], tensor_parallel_size=
                         mtp_num_layers=args.mtp_layers)
 ITERATIONS = args.iterations
 HOST = "gpu01.pronet.rcac.purdue.edu"
+
+
+def load_cluster(path):
+    """A cluster file: {"name", "intra_node_gbit_s", "inter_node_gbit_s", "rank_nodes": [node index per global rank]}.
+
+    Global ranks are numbered stage-major, then DP replica, then TP rank (uneven_tp.py; the same
+    order as Megatron's tp-dp-pp for uniform TP). Rates are Gbit/s (10^9 bit/s), the unit of the
+    netconfig fields. Returns (netconfig text, host name per rank, ranks per node).
+    """
+    cluster = json.loads(path.read_text())
+    nodes, intra, inter = cluster["rank_nodes"], cluster["intra_node_gbit_s"], cluster["inter_node_gbit_s"]
+    if len(nodes) != WORLD or any(type(node) is not int or node < 0 for node in nodes):
+        raise ValueError(f"cluster rank_nodes needs {WORLD} non-negative node indices, one per rank")
+    count = max(nodes) + 1
+    if sorted(set(nodes)) != list(range(count)):
+        raise ValueError("cluster node indices must be 0..N-1 with every node used")
+    if not all(type(rate) in (int, float) and rate > 0 for rate in (intra, inter)):
+        raise ValueError("cluster rates must be positive numbers (Gbit/s)")
+    names = [f"node-{index}" for index in range(count)]
+    # One rack: every node has one link of the inter-node rate to the same switch, so a node's
+    # flows to and from other nodes share that rate (max-min). Same-node flows each get the
+    # intra-node rate (loopback_speed is per flow, not shared). No link latency exists in netsim.
+    netconfig = (f"host_mapping = {json.dumps(names)}\n\n[simulator]\nloopback_speed = {intra}\n"
+                 f'fairness = "PerFlowMaxMin"\n\n[topology]\ntype = "TwoLayerMultiPath"\n\n[topology.args]\n'
+                 f"nspines = 1\nnracks = 1\nrack_size = {count}\nhost_bw = {inter}\nrack_uplink_port_bw = {inter}\n"
+                 f'load_balancer_type = "EcmpEverything"\n')
+    return netconfig, [names[node] for node in nodes], [nodes.count(index) for index in range(count)]
+
+
+CLUSTER = load_cluster(args.cluster) if args.cluster else None
 GPU = "NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition"
 
 
@@ -106,7 +139,12 @@ def prepare(output, shared):
     plan = dict(run_id=run_id, expected_world=WORLD, expected={
         str(rank): expected_events(WORKLOAD, WORKLOAD.pipeline_rank(rank), ITERATIONS) for rank in range(WORLD)})
     write_json(output / "plan.json", plan)
-    (output / "netconfig.toml").write_bytes(args.calibrated_netconfig.read_bytes())
+    if CLUSTER:
+        (output / "netconfig.toml").write_text(CLUSTER[0])
+        write_json(output / "rank-hosts.json", CLUSTER[1])
+        (output / "cluster.json").write_bytes(args.cluster.read_bytes())
+    else:
+        (output / "netconfig.toml").write_bytes(args.calibrated_netconfig.read_bytes())
     for name in ("home", "tmp", "triton"):
         (shared / name).mkdir()
     binds = [
@@ -145,7 +183,9 @@ def prepare(output, shared):
         simulator=command(["/phantora/dist/phantora_server", "--netconfig", "/qh-run/netconfig.toml",
                            "--perf-db", "/qh-run/perfdb", "--run-id", run_id, "--expected-ranks", str(WORLD),
                            "--coverage-plan", "/qh-run/plan.json", "--coverage-status", "/qh-run/status.json",
-                           "--coverage-mode", "discovery"], {"PHANTORA_LOG": args.sim_log_level}),
+                           "--coverage-mode", "discovery",
+                           *(["--rank-hosts", "/qh-run/rank-hosts.json"] if CLUSTER else [])],
+                          {"PHANTORA_LOG": args.sim_log_level}),
         worker=command(["/phantora/dist/phantora_run", "torchrun", "--standalone", f"--nproc-per-node={WORLD}",
                         "/phantora/tests/test_megatron.py", "--hybrid-preset", args.preset,
                         "--tensor_parallel_size", str(TP), "--data_parallel_size", str(DP),
@@ -165,10 +205,13 @@ def prepare(output, shared):
     write_json(output / "commands.json", commands)
     write_json(output / "workload.json", dict(
         workload=asdict(WORKLOAD), iterations=ITERATIONS, cpu_time_policy="ignored in replay",
-        gpu=GPU, gpu_per_host=[WORLD], host=HOST, vram_mib=args.vram_mib, dtype="bfloat16", device_visibility="none",
+        gpu=GPU, gpu_per_host=CLUSTER[2] if CLUSTER else [WORLD], host=HOST, vram_mib=args.vram_mib, dtype="bfloat16", device_visibility="none",
         perf_db=str(args.perf_db), perf_db_manifest=(args.perf_db / "manifest.md").read_text(),
-        network_policy="same-host loopback rate from prior 8 MiB NCCL all-reduce; one fixed rate at all sizes",
-        calibrated_netconfig=str(args.calibrated_netconfig), timing_result_accepted=False))
+        network_policy=(f"cluster file {args.cluster.name}: ranks on {len(CLUSTER[2])} simulated nodes, one fixed "
+                        "intra-node rate per flow, inter-node rate shared per node; no link latency") if CLUSTER
+        else "same-host loopback rate from prior 8 MiB NCCL all-reduce; one fixed rate at all sizes",
+        calibrated_netconfig=None if CLUSTER else str(args.calibrated_netconfig),
+        cluster=json.loads(args.cluster.read_text()) if CLUSTER else None, timing_result_accepted=False))
     return run_id, commands
 
 
@@ -188,7 +231,9 @@ def wait_phase(path, run_id, phase, deadline, server):
 
 def main():
     netconfig = args.calibrated_netconfig.read_text()
-    if (not re.search(r'^host_mapping = \["gpu01\.pronet\.rcac\.purdue\.edu"\]$', netconfig, re.M)
+    if CLUSTER:
+        pass   # the network comes from --cluster; the saved gpu01 netconfig is not used
+    elif (not re.search(r'^host_mapping = \["gpu01\.pronet\.rcac\.purdue\.edu"\]$', netconfig, re.M)
             or not re.search(r'^loopback_speed = 271\.91597719$', netconfig, re.M)):
         raise ValueError("expected saved gpu01 netconfig with the measured 271.91597719 Gbit/s loopback rate")
     if not args.dry_run:

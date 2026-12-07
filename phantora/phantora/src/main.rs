@@ -51,6 +51,14 @@ fn main_loop() {
     let mut simulator = simulator::Simulator::new(netsim);
     let mut coverage = phantora::coverage::Coverage::from_args(get_args()).expect("invalid coverage configuration");
     if let Some(run) = &coverage { run.write(&simulator.coverage_misses()).expect("cannot write ready status"); }
+    // --rank-hosts: the simulated node of each global rank (see args.rs).
+    let rank_hosts: Option<Vec<String>> = get_args().rank_hosts.as_ref().map(|path| {
+        serde_json::from_slice(&fs::read(path).expect("cannot read --rank-hosts")).expect("--rank-hosts must be a JSON list of host names")
+    });
+    if let Some(hosts) = &rank_hosts {
+        assert_eq!(Some(hosts.len() as u32), get_args().expected_ranks, "--rank-hosts needs one name per expected rank");
+        simulator.require_net_hosts();
+    }
 
     loop {
         let sz = recv_socket.recv(&mut buf).unwrap();
@@ -90,7 +98,12 @@ fn main_loop() {
                 log::debug!("{:?}", msg);
                 if let Some(run) = &mut coverage {
                     match &msg.call {
-                        cuda_call::CudaCall::CoverageControl { payload } => { run.control(&msg.id.host, payload); report = true; }
+                        cuda_call::CudaCall::CoverageControl { payload } => {
+                            run.control(&msg.id.host, payload); report = true;
+                            if let (Some(hosts), Some(rank)) = (&rank_hosts, run.rank_of(&msg.id.host)) {
+                                simulator.set_net_host(msg.id.host.clone(), hosts[rank as usize].clone());
+                            }
+                        }
                         cuda_call::CudaCall::GdnCall { key_json, .. } => run.semantic(&msg.id.host, key_json),
                         _ => (),
                     }

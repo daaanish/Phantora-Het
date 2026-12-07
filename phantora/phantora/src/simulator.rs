@@ -226,6 +226,9 @@ pub struct Simulator {
     nccl_unique_id: [u8; 128],
     // TODO(cjr): update to Box<dyn NcclOps> when adding more algorithms
     nccl_ops: SimpleRing,
+    // --rank-hosts: network host of a registered rank's process, used for NCCL flows in place of
+    // the hostname the process reports. `None` = option not given (the reported hostname is used).
+    net_hosts: Option<HashMap<HostId, String>>,
     comm_groups: HashMap<NcclId, Vec<(HostId, i32)>>,
     init_waiting: HashMap<NcclId, InitWaiting>,
     split_waiting: HashMap<NcclId, SplitWaiting>,
@@ -371,6 +374,7 @@ impl Simulator {
 
             nccl_unique_id: [0u8; 128],
             nccl_ops: SimpleRing::default(),
+            net_hosts: None,
             comm_groups: HashMap::new(),
             init_waiting: HashMap::new(),
             split_waiting: HashMap::new(),
@@ -558,6 +562,32 @@ impl Simulator {
         }
     }
 
+    /// Turn on --rank-hosts: from here on every NCCL flow endpoint must be a registered rank.
+    pub fn require_net_hosts(&mut self) {
+        self.net_hosts.get_or_insert_with(HashMap::new);
+    }
+
+    pub fn set_net_host(&mut self, host: HostId, name: String) {
+        self.net_hosts.get_or_insert_with(HashMap::new).insert(host, name);
+    }
+
+    /// Network host name of a process: its --rank-hosts entry, or the hostname it reports.
+    fn net_host(net_hosts: &Option<HashMap<HostId, String>>, host: &HostId) -> String {
+        match net_hosts {
+            None => host.hostname.clone(),
+            Some(map) => map.get(host).cloned().unwrap_or_else(|| {
+                panic!("--rank-hosts: {:?} takes part in an NCCL operation before registering its rank", host)
+            }),
+        }
+    }
+
+    /// `ranks` with each hostname replaced by its network host name, for building flows.
+    fn net_ranks(net_hosts: &Option<HashMap<HostId, String>>, ranks: &[(HostId, i32)]) -> Vec<(HostId, i32)> {
+        ranks.iter().map(|(host, device)| {
+            (HostId { hostname: Self::net_host(net_hosts, host), pid: host.pid }, *device)
+        }).collect()
+    }
+
     pub fn handle_cuda_call(&mut self, msg: CudaCallMsg) {
         let host = msg.id;
         let curr_time = msg.curr_time;
@@ -570,7 +600,7 @@ impl Simulator {
         macro_rules! handle_nccl_op {
             ($op:ident, $waiting:ident, $count: expr, $dtype:expr, $comm:expr, $stream:expr $(,)?) => {{
                 let ranks = &self.comm_groups[&NcclId($comm.id)];
-                let trace = self.nccl_ops.$op(ranks, $count, $dtype);
+                let trace = self.nccl_ops.$op(&Self::net_ranks(&self.net_hosts, ranks), $count, $dtype);
                 Self::nccl_call(
                     ranks,
                     &mut self.torch_estimator,
@@ -1498,7 +1528,8 @@ impl Simulator {
             P2PCallKind::Send => (endpoint, peer_endpoint),
             P2PCallKind::Recv => (peer_endpoint, endpoint),
         };
-        Self::schedule_p2p_flow(&mut self.queue, send_endpoint, recv_endpoint, key);
+        let hosts = (Self::net_host(&self.net_hosts, &send_endpoint.host), Self::net_host(&self.net_hosts, &recv_endpoint.host));
+        Self::schedule_p2p_flow(&mut self.queue, send_endpoint, recv_endpoint, key, hosts);
     }
 
     fn release_unmatched_p2p_barrier(queue: &mut EventQueue, endpoint: &P2PFlowEndpoint) {
@@ -1510,6 +1541,7 @@ impl Simulator {
         send: P2PFlowEndpoint,
         recv: P2PFlowEndpoint,
         key: &P2PKey,
+        (send_host, recv_host): (String, String),   // network host names (see net_host)
     ) {
         let send_bytes = send.count * send.dtype.size();
         let recv_bytes = recv.count * recv.dtype.size();
@@ -1522,7 +1554,7 @@ impl Simulator {
                 recv_bytes
             );
         }
-        let flow = netsim::Flow::new(send_bytes, &send.host.hostname, &recv.host.hostname, None);
+        let flow = netsim::Flow::new(send_bytes, &send_host, &recv_host, None);
 
         let curr_time = send.curr_time.max(recv.curr_time);
         let flow_event = queue.add_action_or_point(
@@ -1685,7 +1717,7 @@ impl Simulator {
         call: CudaCall,
     ) {
         let ranks = &self.comm_groups[&NcclId(comm.id)];
-        let trace = self.nccl_ops.bcast(root, ranks, count, dtype);
+        let trace = self.nccl_ops.bcast(root, &Self::net_ranks(&self.net_hosts, ranks), count, dtype);
         Self::nccl_call(
             ranks,
             &mut self.torch_estimator,
