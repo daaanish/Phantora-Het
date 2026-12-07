@@ -57,7 +57,7 @@ pub struct Args {
     /// JSON list of network host names, one per global rank. NCCL flows then use these names
     /// (each must be in the netconfig's host_mapping) instead of the hostname the rank's process
     /// reports, so ranks launched on one machine can sit on several simulated nodes. A rank is
-    /// known from its coverage registration, so this needs the coverage options.
+    /// known from the "identify" control message it sends at start, so this needs the coverage options.
     #[arg(long, requires = "coverage_mode")]
     pub rank_hosts: Option<path::PathBuf>,
 }

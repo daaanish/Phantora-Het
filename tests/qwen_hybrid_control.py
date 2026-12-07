@@ -13,6 +13,22 @@ def expected_events(workload, pp_rank, iterations):
     ) for direction in ("forward", "backward")}
 
 
+def identify(rank, world_size):
+    """Tell the simulator this process's global rank before its first NCCL call.
+
+    The server's --rank-hosts option (run.sh --cluster) places a rank on a simulated node; NCCL
+    flows are built for a whole group when its first member calls, and model setup already runs
+    collectives, long before TrainingRegion registers. Not part of the coverage state machine.
+    """
+    library = ctypes.CDLL("libcuda.so.1")
+    library.cuda_coverage_control.argtypes = (ctypes.c_char_p, ctypes.c_size_t)
+    library.cuda_coverage_control.restype = ctypes.c_int
+    payload = json.dumps(dict(version=1, run_id=os.environ["PHANTORA_RUN_ID"], rank=rank, world_size=world_size,
+                              expected={}, phase="identify"), sort_keys=True, separators=(",", ":")).encode()
+    if library.cuda_coverage_control(payload, len(payload)) != 0:
+        raise RuntimeError("native coverage control failed: identify")
+
+
 class TrainingRegion:
     def __init__(self, rank, world_size, expected, sink=None):
         self.message = dict(version=1, run_id=os.environ["PHANTORA_RUN_ID"], rank=rank,

@@ -100,7 +100,7 @@ fn main_loop() {
                     match &msg.call {
                         cuda_call::CudaCall::CoverageControl { payload } => {
                             run.control(&msg.id.host, payload); report = true;
-                            if let (Some(hosts), Some(rank)) = (&rank_hosts, run.rank_of(&msg.id.host)) {
+                            if let (Some(hosts), Some(rank)) = (&rank_hosts, run.control_rank(payload)) {
                                 simulator.set_net_host(msg.id.host.clone(), hosts[rank as usize].clone());
                             }
                         }

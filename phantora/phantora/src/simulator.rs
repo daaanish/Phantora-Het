@@ -576,7 +576,7 @@ impl Simulator {
         match net_hosts {
             None => host.hostname.clone(),
             Some(map) => map.get(host).cloned().unwrap_or_else(|| {
-                panic!("--rank-hosts: {:?} takes part in an NCCL operation before registering its rank", host)
+                panic!("--rank-hosts: {:?} takes part in an NCCL operation before identifying its rank", host)
             }),
         }
     }

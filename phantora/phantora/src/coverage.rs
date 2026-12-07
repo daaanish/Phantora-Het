@@ -99,6 +99,7 @@ impl Coverage {
             || message.rank >= self.plan.expected_world {
             self.error("stale or incompatible rank registration/control".into()); return;
         }
+        if message.phase == "identify" { return; }   // rank identity for --rank-hosts (main.rs), no coverage state
         if (message.phase == "device_only") != message.observation.is_some() {
             self.malformed("invalid device-only observation payload".into()); return;
         }
@@ -151,8 +152,13 @@ impl Coverage {
         } else { self.error("unregistered rank exited".into()); }
     }
 
-    /// Global rank of a registered process.
-    pub fn rank_of(&self, host: &HostId) -> Option<u32> { self.hosts.get(host).copied() }
+    /// Global rank named by a well-formed control message of this run (any phase, including
+    /// "identify", which a rank sends at process start, before its first NCCL call).
+    pub fn control_rank(&self, raw: &str) -> Option<u32> {
+        let message: Control = serde_json::from_str(raw).ok()?;
+        (message.version == 1 && message.run_id == self.plan.run_id && message.world_size == self.plan.expected_world
+            && message.rank < self.plan.expected_world).then_some(message.rank)
+    }
 
     fn active(&mut self, host: &HostId) -> Option<u32> {
         let rank = self.hosts.get(host).copied();

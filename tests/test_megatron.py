@@ -362,6 +362,9 @@ def main(
         check_runtime()
     torch.cuda.memory.reset_peak_memory_stats(device)
 
+    if hybrid_config is not None and os.environ.get("PHANTORA_COVERAGE") == "1":
+        from qwen_hybrid_control import identify
+        identify(rank, world_size)   # before any NCCL call: the server may need this rank's node
     torch.distributed.init_process_group(
         world_size=world_size, rank=rank, device_id=device
     )
