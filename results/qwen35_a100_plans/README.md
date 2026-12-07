@@ -274,6 +274,24 @@ keys (Transformer Engine norm, FLA convolution, joint `l2norm`) and 10 of 24 new
   profiled as forward plus backward minus forward, because Transformer Engine frees its backward
   state after one pass.
 
+## `--lazy-nccl-init --ult-loop` on real GPUs, gpu01 (2026-12-07)
+
+First real runs with the two flags (commit `55a2bfb`). Qwen3.5-0.8B, preset `0.8b` (24 layers),
+MTP 1, flash attention, Transformer Engine cross-entropy, context 8,192, micro-batch 1,
+8 microbatches per replica, 4 iterations, gpu01 (2 RTX PRO 6000 Blackwell Max-Q). Step = mean of
+iterations 2 to 4, slower rank, **before the optimizer step** (so not comparable with the table
+above). Base database `20261207-005346-telay-24-tp2-d1e6a6e6/db` plus each run's profile stage.
+The 109 A100 key discoveries ran on the same machine's CPUs at the same time.
+
+| TP x DP x PP | Real ms | Phantora ms | Phantora vs real | Zero-charged keys | Peak MiB per GPU | Run |
+|---|---:|---:|---:|---:|---:|---|
+| 2 x 1 x 1 | 1,805.527 | 1,676.160 | -7.2% | 26 | 23,622 | `20261207-011511-smoke-ult-tp2-55a2bfb9` |
+| 1 x 2 x 1 | 3,079.967 | 2,794.597 | -9.3% | 24 | 43,858 | `20261207-011740-smoke-ult-tp1dp2-55a2bfb9` |
+| 1 x 1 x 2 | 2,210.051 | 2,072.795 | -6.2% | 24 | 29,118 / 29,510 | `20261207-012130-smoke-ult-tp1pp2-55a2bfb9` |
+
+All three exit 0 with finite losses. Lazy init changes scheduling only for unbatched P2P at
+PP >= 3, which two GPUs cannot run; this shows only that the flag works on real NCCL.
+
 ## Plans with an estimate only
 
 Phantora with the 8 × 1.97 GB/s node link; percentage relative to the planner's estimate.

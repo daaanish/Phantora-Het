@@ -32,6 +32,25 @@ For the second session, in this order:
 
 Not yet exercised: the bundle with `te-deps`, and Transformer Engine on an A100.
 
+### Second session: state on 2026-12-07 (steps 1 to 3 done, nothing rented yet)
+
+All at commit `55a2bfb`; Qwen3.5-0.8B, preset `0.8b` (24 layers), MTP 1, flash attention,
+micro-batch 1, `--te-ce --lazy-nccl-init --ult-loop`.
+
+| Item | State |
+|---|---|
+| Discovery | 109 of 109 runs exit 0 (`gpu01:~/Phantora/runs/*-a100k2-*-55a2bfb9`, driver and logs `~/Phantora/a100/keygrid-20261207/`), base database `db-a100-sxm4-80gb-20261207`. Grid `key_grid_20261207.txt`: 93 runs from `key_grid.py --loss te --prefix a100k2 --extra "--lazy-nccl-init --ult-loop"` (contexts 2,048 to 131,072 x TP 1, 2, 4, 8 at PP 1 DP 1 and PP 2 DP 2; optimizer splits; plan stages) and the 16 plan points at context 131,072 with their own DP and P2P mode (`a100k2-pt-*`: 8 measured, 8 estimate-only). Unfused-loss runs are not in this grid |
+| Key union | `~/Phantora/a100/keys-20261207`: 1,088 compute (`QwenOp` 294, three optimizer kinds 202 each, `ConvDType` 113, `Add_` 38, `ZerosLike` 31, `Dropout` 6), 1 memcpy, 167 fused (`te_rmsnorm` 104, `fla_causal_conv1d` 48, `l2norm` 12, `te_cross_entropy` 3). These are only the keys the first database lacks, so keys that failed or timed non-positive there are in the list again |
+| Bundle | `~/Phantora/a100/bundle-55a2bfb-20261207` (5.3 GB, with `te-deps`; torch `…-sm80_120`; 8 system libraries in `syslibs/`) |
+| Dry run, gpu01 GPU 1 (Blackwell), stock `nvidia/cuda:12.8.0-devel-ubuntu22.04`, `QH_CUDA_ARCH=sm_120` | `~/Phantora/a100/dryruns/20261207-021101-fullkeys3-gpu01-blackwell`, 806 s, exit 11 (failed keys, as expected): 1,000 of 1,088 compute stored (82 `ConvDType` and 6 `Dropout` timed non-positive, none out of memory), 1 of 1 memcpy, 164 of 167 fused. The 3 failures are the `te_cross_entropy` backward keys that also failed on the A100 (context 65,536 with shard 248,320; 131,072 with 248,320 and 124,160). Checked per run: every compute key of all 109 runs is stored or non-positive; fused keys are all stored except those 3, which 7 runs need (contexts 65,536 TP 1 and 131,072 TP 1 or 2). First execution of `te-deps` with the sm80_120 torch and of Transformer Engine in the stock image: works. 85 fused keys warn "profiler captured 18 or 19 of 20 iterations" and were stored |
+| Still untested | Transformer Engine and the FLA convolution on an sm_80 GPU |
+
+Dry-run command (bundle bound at the pod path; move `runs/` out of the bundle afterwards):
+
+```bash
+cd ~/Phantora/a100 && apptainer exec --fakeroot --writable-tmpfs --nv -B $PWD/bundle-55a2bfb-20261207:/workspace/ph cuda-12.8.0-devel-ubuntu22.04.sif env QH_CUDA_ARCH=sm_120 PH_GPU_INDEX=1 bash /workspace/ph/src/tests/docker/megatron/a100/profile_on_pod.sh /workspace/ph fullkeys3-gpu01-blackwell
+```
+
 ## How the work is split
 
 Simulation never touches a real GPU, so only the `profile` stage needs the A100.

@@ -1,6 +1,6 @@
 # Qwen hybrid training simulation: plan and evidence
 
-Last updated: 2026-12-06 (America/Indiana/Indianapolis); A100 plan comparison and the lazy NCCL
+Last updated: 2026-12-07 (America/Indiana/Indianapolis); second A100 session prepared; A100 plan comparison and the lazy NCCL
 init fix for overlapped P2P added below (2026-11-30: overlapped P2P port, predictor-gap study). Latest numbered result: QH-07af,
 2026-11-23; work since then is recorded by date in the decision log and in the results folders.
 
@@ -1018,6 +1018,15 @@ and strict replay are still pending. Current position: "Status as of 2026-11-23"
   1,672.555 ms, -8.2% (old layers -12.0%). The real model is 15.2% faster with the new layers.
   Real runs and the profile stage were broken between `67a7f15` and `d1e6a6e`; three profile
   attempts failed on errors in the new profiler code before this one.
+- 2026-12-07: Second A100 session prepared, nothing rented (commit `55a2bfb`). Real-GPU smoke of
+  `--lazy-nccl-init --ult-loop` on gpu01 (24 layers, MTP 1, Transformer Engine loss, context
+  8,192, step before the optimizer): TP 2 real 1,805.5 ms / Phantora 1,676.2 (-7.2%); TP 1 x DP 2
+  3,080.0 / 2,794.6 (-9.3%); TP 1 x PP 2 2,210.1 / 2,072.8 (-6.2%). 109 discoveries against the
+  first A100 database (context x TP grid, optimizer splits, 16 plan points; all exit 0) give
+  1,088 compute, 1 memcpy and 167 fused keys still to time. Bundle with Transformer Engine
+  `gpu01:~/Phantora/a100/bundle-55a2bfb-20261207`; dry run in the stock CUDA image on gpu01
+  stores everything except 88 non-positive compute keys and the 3 `te_cross_entropy` keys that
+  do not fit. `tests/docker/megatron/a100/README.md`, `results/qwen35_a100_plans/README.md`.
 
 ## Sources
 
