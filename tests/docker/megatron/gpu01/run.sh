@@ -169,6 +169,11 @@ simulate() {  # <perf-db> <stage> <log-level> [phases]
 }
 
 binds_common="$torch_dir/torch-deps:/qh-torch:ro,$PH_ENV/causal-deps:/qh-causal:ro,$PH_ENV/upgraded-deps:/qh-upgraded:ro,$src:/qh-src:ro,$run:/qh-run"
+# Transformer Engine (the norm kernel of real runs and of the profile stage); see setup_te.sh
+if has profile || has real || has phases-real || has trace-real; then
+    [[ -d $PH_ENV/te-deps ]] || ph_die "$PH_ENV/te-deps missing: run setup_te.sh $torch_dir"
+fi
+[[ -d $PH_ENV/te-deps ]] && binds_common="$binds_common,$PH_ENV/te-deps:/qh-te:ro"
 
 if has discovery; then
     simulate "$base_db" discovery info

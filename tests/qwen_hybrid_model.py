@@ -8,6 +8,26 @@ from torch import nn
 
 
 _TE_RMSNORM = None
+_TE_MODULES = {}
+
+
+class _TransformerEngineVisible:
+    """Put Transformer Engine's Python modules back in sys.modules for the duration of a call
+    into it (it imports its own submodules lazily, inside forward), and take them out again."""
+
+    def __enter__(self):
+        import sys
+        sys.modules.update(_TE_MODULES)
+
+    def __exit__(self, *exc):
+        import sys
+        for name in _TE_MODULES:
+            sys.modules.pop(name, None)
+
+
+def _te_module_names():
+    import sys
+    return [n for n in sys.modules if n == "transformer_engine" or n.startswith(("transformer_engine.", "transformer_engine_"))]
 
 
 def load_te_rmsnorm():
@@ -15,24 +35,28 @@ def load_te_rmsnorm():
     from Transformer Engine (transformer_impl="transformer_engine"): te.pytorch.RMSNorm for the
     standalone norms and LayerNormLinear, whose norm half is the same kernel, for the pre-norms.
 
-    Transformer Engine is loaded from QH_TE_PATH (default /qh-te) and its Python modules are
-    dropped from sys.modules afterwards, so Megatron, which looks for the package when its own
-    modules are imported, keeps taking its local code paths; only the norm changes."""
+    Transformer Engine is loaded from QH_TE_PATH (default /qh-te; built by
+    tests/docker/megatron/gpu01/setup_te.sh) and its Python modules are kept out of sys.modules
+    except while its code runs (_TransformerEngineVisible), so Megatron, which looks for the
+    package in many places, keeps taking its local code paths; only the norm changes. The
+    directory also holds cuDNN 9, which Transformer Engine's core library links against;
+    <QH_TE_PATH>/nvidia/cudnn/lib must be on LD_LIBRARY_PATH."""
     global _TE_RMSNORM
     if _TE_RMSNORM is None:
         import sys
         path = os.environ.get("QH_TE_PATH", "/qh-te")
+        os.environ.setdefault("CUDNN_HOME", os.path.join(path, "nvidia", "cudnn"))
         sys.path.insert(0, path)
         try:
             from transformer_engine.pytorch import RMSNorm
         except ImportError as error:
             raise RuntimeError(
-                f"Transformer Engine is needed for the norms of a real run and was not found under {path} "
+                f"Transformer Engine is needed for the norms of a real run and could not be loaded from {path} "
                 "(QH_TE_PATH); see tests/docker/megatron/gpu01/README.md") from error
         finally:
             sys.path.remove(path)
-            for name in [n for n in sys.modules if n == "transformer_engine" or n.startswith("transformer_engine.")]:
-                del sys.modules[name]
+            for name in _te_module_names():
+                _TE_MODULES[name] = sys.modules.pop(name)
         _TE_RMSNORM = RMSNorm
     return _TE_RMSNORM
 
@@ -55,14 +79,17 @@ class QwenRMSNorm(nn.Module):
         if os.environ.get("PHANTORA") is None:
             # Megatron's TENorm arguments. The kernel module is kept out of this module's
             # registry and uses this module's weight, so parameter names stay as they were.
-            kernel = load_te_rmsnorm()(hidden_size, eps=eps, sequence_parallel=config.sequence_parallel,
-                                       zero_centered_gamma=True, params_dtype=config.params_dtype, device=device)
+            cls = load_te_rmsnorm()
+            with _TransformerEngineVisible():
+                kernel = cls(hidden_size, eps=eps, sequence_parallel=config.sequence_parallel,
+                             zero_centered_gamma=True, params_dtype=config.params_dtype, device=device)
             kernel.weight = self.weight
             object.__setattr__(self, "_kernel", kernel)
 
     def forward(self, x):
         if os.environ.get("PHANTORA") is None:
-            return self._kernel(x)
+            with _TransformerEngineVisible():
+                return self._kernel(x)
         from qwen_hybrid_kernels import install_simulation_kernels
         return install_simulation_kernels().te_rmsnorm(x, self.weight, self.eps, zero_centered_gamma=True)
 

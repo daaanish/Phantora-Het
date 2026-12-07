@@ -28,14 +28,16 @@ apptainer exec --cleanenv -B "$out:$out" "$PH_SIF" cp -a --no-preserve=ownership
 cp -a "$tdir/torch-deps" "$out/torch-deps"
 cp -a "$tdir/causal-deps" "$out/causal-deps"
 cp -a "$PH_ENV/upgraded-deps" "$out/upgraded-deps"
+[[ -d $PH_ENV/te-deps ]] || ph_die "$PH_ENV/te-deps missing: run gpu01/setup_te.sh (Transformer Engine, for the norm kernel)"
+cp -a "$PH_ENV/te-deps" "$out/te-deps"
 cp -a "$build/src" "$out/src"; chmod -R u+w "$out/src"
 mkdir "$out/keys"; cp "$keys"/*.csv "$out/keys/"
 [[ -f $keys/union.json ]] && cp "$keys/union.json" "$out/keys/"
 # ---- system libraries present in our image but not in the pod's base ----
 ph_log "bundle: system libraries the pod base lacks"
 apptainer exec --cleanenv -B "$out:$out" "$PH_SIF" bash -c '
-    export LD_LIBRARY_PATH="$1/torch-deps/torch/lib:$1/python3.11.9/lib:/usr/local/cuda/lib64:/usr/local/cuda/extras/CUPTI/lib64"
-    find "$1"/torch-deps "$1"/causal-deps "$1"/upgraded-deps "$1"/python3.11.9 -type f -name "*.so*" -print0 |
+    export LD_LIBRARY_PATH="$1/torch-deps/torch/lib:$1/python3.11.9/lib:$1/te-deps/nvidia/cudnn/lib:/usr/local/cuda/lib64:/usr/local/cuda/extras/CUPTI/lib64"
+    find "$1"/torch-deps "$1"/causal-deps "$1"/upgraded-deps "$1"/te-deps "$1"/python3.11.9 -type f -name "*.so*" -print0 |
         xargs -0 -n 64 -P 16 ldd 2>/dev/null | sed -n "s/.* => \(\/[^ ]*\) (0x.*/\1/p" | grep -E "^/(usr/)?lib" | sort -u' bash "$out" > "$out/syslibs.needed.txt"
 apptainer exec --cleanenv -B "$out:$out" "$ref" bash -c 'while read -r f; do [[ -e $f ]] || echo "$f"; done < "$1/syslibs.needed.txt"' bash "$out" > "$out/syslibs.txt"
 mkdir "$out/syslibs"

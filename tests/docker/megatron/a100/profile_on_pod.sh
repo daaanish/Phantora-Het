@@ -60,6 +60,7 @@ link "$bundle/python3.11.9" /usr/local/python3.11.9
 link "$bundle/torch-deps" /qh-torch
 link "$bundle/causal-deps" /qh-causal
 link "$bundle/upgraded-deps" /qh-upgraded
+link "$bundle/te-deps" /qh-te
 link "$bundle/src" /qh-src
 link "$run" /qh-run
 link "$bundle/cache" /qh-cache

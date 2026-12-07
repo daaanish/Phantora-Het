@@ -7,7 +7,7 @@ export HOME=/qh-cache/home TMPDIR=/qh-cache/tmp PYTHONDONTWRITEBYTECODE=1 PIP_CO
 cc=${QH_COMPILE_CACHE:-/qh-cache}
 export TRITON_CACHE_DIR=$cc/triton TORCHINDUCTOR_CACHE_DIR=$cc/inductor CUDA_CACHE_PATH=$cc/cuda
 export TRITON_PTXAS_BLACKWELL_PATH=/usr/local/cuda/bin/ptxas
-export LD_LIBRARY_PATH="/qh-torch/torch/lib:$LD_LIBRARY_PATH"
+export LD_LIBRARY_PATH="/qh-torch/torch/lib:/qh-te/nvidia/cudnn/lib:$LD_LIBRARY_PATH"   # cuDNN 9: Transformer Engine (setup_te.sh)
 export PYTHONPATH=/qh-torch:/qh-causal:/qh-upgraded:/qh-src/tests PATH="/qh-upgraded/bin:$PATH"
 export PHANTORA_RUN_ID=real
 [[ "${QH_EXPANDABLE:-0}" == 1 ]] && export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
