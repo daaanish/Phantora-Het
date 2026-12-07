@@ -42,6 +42,8 @@ parser.add_argument("--te-ce", action="store_true",
                     help="Transformer Engine's fused cross-entropy (test_megatron.py --te_cross_entropy)")
 parser.add_argument("--fused-ce", action="store_true",
                     help="Megatron's native fused cross-entropy (test_megatron.py --fused_cross_entropy)")
+parser.add_argument("--ult-loop", action="store_true",
+                    help="ult-trainer's training loop (test_megatron.py --ult_loop)")
 parser.add_argument("--lazy-nccl-init", action="store_true",
                     help="init_process_group without device_id (test_megatron.py --lazy_nccl_init)")
 parser.add_argument("--overlap-p2p", action="store_true",
@@ -199,6 +201,7 @@ def prepare(output, shared):
                         *(["--mtp-layers", str(args.mtp_layers)] if args.mtp_layers else []),
                         *(["--overlap_p2p"] if args.overlap_p2p else []),
                         *(["--lazy_nccl_init"] if args.lazy_nccl_init else []),
+                        *(["--ult_loop"] if args.ult_loop else []),
                         *(["--fused_cross_entropy"] if args.fused_ce else []),
                         *(["--te_cross_entropy"] if args.te_ce else []),
                         *(["--phase_timings"] if args.phase_timings else []),

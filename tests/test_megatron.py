@@ -219,18 +219,39 @@ def get_model(
         print("HYBRID_STRUCTURE " + json.dumps(dict(layers=checked,
             memory_validated=False, hf_whole_model_equivalence=False)), flush=True)
 
-    dp_config = DDPConfig(
-        use_distributed_optimizer=True,
-        overlap_grad_reduce=True,
-        overlap_param_gather=True,
-        bucket_size=40000000,
-    )
+    if ULT_LOOP:
+        # ult-trainer: replicated Adam, one FP32 gradient all-reduce over DP, no parameter
+        # all-gather (train_from_plan.py ddp.use_distributed_optimizer=false; _pretrain_common).
+        # check_for_nan_in_grad (on there) is left off: it reads tensor values on the host,
+        # which simulated tensors do not have.
+        dp_config = DDPConfig(
+            use_distributed_optimizer=False,
+            overlap_grad_reduce=True,
+            overlap_param_gather=False,
+            grad_reduce_in_fp32=True,
+            average_in_collective=True,
+            bucket_size=40000000,
+        )
+    else:
+        dp_config = DDPConfig(
+            use_distributed_optimizer=True,
+            overlap_grad_reduce=True,
+            overlap_param_gather=True,
+            bucket_size=40000000,
+        )
 
     model = DDP(transformer_config, dp_config, gpt_model)
     transformer_config.no_sync_func = model.no_sync
+    if ULT_LOOP:
+        # Megatron-Bridge setup.py (align_grad_reduce): with grad_sync_func set, only the first
+        # pipeline stage overlaps the DP reduce with its last backward; the others start it
+        # after the schedule.
+        transformer_config.grad_sync_func = model.start_grad_sync
     if hybrid_config is not None:
         from qwen_hybrid_model import finalize_hybrid_grads
-        transformer_config.finalize_model_grads_func = finalize_hybrid_grads
+        # ult-trainer all-reduces only the Q/K-norm gradients over TP, not the GDN out_norm ones.
+        transformer_config.finalize_model_grads_func = (
+            functools.partial(finalize_hybrid_grads, reduce_out_norm=False) if ULT_LOOP else finalize_hybrid_grads)
     else:
         transformer_config.finalize_model_grads_func = finalize_model_grads
 
@@ -242,7 +263,7 @@ def get_optimizer(model, timers=None):
         optimizer="adam",
         lr=5e-5,
         bf16=True,
-        use_distributed_optimizer=True,
+        use_distributed_optimizer=not ULT_LOOP,
         clip_grad=0.0,  # no grad clipping because norm depends on communication and can cause error in simulation
         timers=timers,
     )
@@ -261,6 +282,11 @@ def get_optimizer(model, timers=None):
 
     with patch.object(torch.distributed, "all_gather_object", gather_optimizer_metadata):
         return get_megatron_optimizer(optim_config, model_chunks, use_gloo_process_groups=False)
+
+
+# Set by main(ult_loop=True): align the training loop with ult-trainer's plan runs
+# (docs/harness_vs_ult_trainer_audit.md, section B). Off by default so earlier runs reproduce.
+ULT_LOOP = False
 
 
 def iter_model_chunks(model):
@@ -291,11 +317,38 @@ def prefetch_batches(data_iterator, count):
     return iter([next(data_iterator) for _ in range(count)])
 
 
+_FIXED_BATCH = {}
+
+
 def forward_step_func(device, data_iterator, model):
     def loss_func(loss_mask: torch.Tensor, output_tensor: torch.Tensor):
         loss_mask = loss_mask.view(-1).to(output_tensor.dtype)
         loss = torch.sum(output_tensor.view(-1) * loss_mask) / loss_mask.sum()
         return loss, {"lm-loss": loss}
+
+    if ULT_LOOP:
+        # ult-trainer (MEGATRON_REUSE_FIXED_BATCH=1, gpt_step.get_batch): the first batch is copied
+        # to the device once and reused for every microbatch and iteration, and a stage gets only
+        # the fields it uses: first stage tokens and positions, last stage labels and loss mask
+        # (plus tokens and positions when it owns the MTP layer), middle stages nothing.
+        batch = _FIXED_BATCH.get(device)
+        if batch is None:
+            data = next(data_iterator)
+            first = parallel_state.is_pipeline_first_stage(ignore_virtual=True)
+            last = parallel_state.is_pipeline_last_stage(ignore_virtual=True)
+            inner = getattr(model, "module", model)
+            inner = getattr(inner, "module", inner)
+            needs_tokens = first or (last and getattr(inner, "mtp_process", False))
+            batch = _FIXED_BATCH[device] = (
+                data["tokens"].to(device) if needs_tokens else None,
+                data["position_ids"].to(device) if needs_tokens else None,
+                data["labels"].to(device) if last else None,
+                data["loss_mask"].to(device) if last else None,
+            )
+        tokens, position_ids, labels, loss_mask = batch
+        attention_mask = None
+        output_tensor = model(tokens, position_ids, attention_mask, labels=labels)
+        return output_tensor, functools.partial(loss_func, loss_mask)
 
     data = next(data_iterator)
     tokens = data["tokens"].to(device)
@@ -343,9 +396,15 @@ def main(
     stage_tp=None,
     overlap_p2p=False,
     lazy_nccl_init=False,
+    ult_loop=False,
     fused_cross_entropy=False,
     te_cross_entropy=False,
 ):
+    global ULT_LOOP
+    ULT_LOOP = bool(ult_loop)
+    if ULT_LOOP:
+        import gc
+        gc.disable()   # ult-trainer: manual_gc=True
     if trace_dir is not None and iterations < 4:
         raise ValueError("Tracing needs at least four iterations (iterations 2 and 3 are traced)")
     if phase_timings and iterations < 2:
@@ -584,6 +643,7 @@ def main(
 
     duras = []
     duras_wall = []
+    duras_full = []   # --ult_loop: step time including the optimizer step
     region = None
     if hybrid_config is not None and os.environ.get("PHANTORA_COVERAGE") == "1":
         from qwen_hybrid_control import TrainingRegion, expected_events
@@ -617,6 +677,11 @@ def main(
             profiler = (profile(activities=[ProfilerActivity.CUDA]) if i == 2 else
                         profile(activities=[ProfilerActivity.CPU, ProfilerActivity.CUDA], record_shapes=True))
             profiler.start()
+        if ULT_LOOP:
+            # ult-trainer's ranks start a step together: its per-iteration logging ends in a
+            # barrier. A one-element all-reduce over all ranks, then wait for the GPU.
+            torch.distributed.all_reduce(torch.zeros(1, device=device))
+            torch.cuda.synchronize()
         start, start_wall = time_pair()
         for model_chunk in iter_model_chunks(model):
             model_chunk.zero_grad_buffer()
@@ -652,9 +717,17 @@ def main(
                 micro_batch_size=micro_batch_size,
                 forward_only=False,
             )
+        if ULT_LOOP:
+            # ult-trainer reports "Iteration_time before optimizer": synchronize and read the
+            # clock after the schedule, before optimizer.step() (Megatron-Bridge train.py).
+            torch.cuda.synchronize()
+            before_optim, before_optim_wall = time_pair()
         optim.step()
         torch.cuda.synchronize()
         end, end_wall = time_pair()
+        if ULT_LOOP:
+            duras_full.append(end - start)
+            end, end_wall = before_optim, before_optim_wall
         if profiler is not None:
             profiler.stop()
             kind = "cuda" if i == 2 else "full"
@@ -682,6 +755,7 @@ def main(
             world_size=world_size, durations=duras, wall_durations=duras_wall,
             tokens_per_iteration=hybrid_config.tokens_per_iteration,
             iterations=iterations, memory_validated=False,
+            **(dict(step_scope="before_optimizer", durations_with_optimizer=duras_full) if ULT_LOOP else {}),
         ), sort_keys=True), flush=True)
     if timers is not None:
         # Per-rank output, no extra collectives just for reporting. Timers can nest
@@ -697,6 +771,9 @@ def main(
                 durations=duras), sort_keys=True), flush=True)
     peak_vram_mib = torch.cuda.max_memory_allocated(device) / (1024 * 1024)
     print(f"Rank {rank} Time: {duras} Avg Time: {sum(duras[1:]) / (iterations - 1):.2f}\n", end="")
+    if ULT_LOOP:
+        # Time above stops before the optimizer step (ult-trainer's convention); this one includes it.
+        print(f"Rank {rank} TimeWithOptimizer: {duras_full}\n", end="")
     memory_label = " Peak (unvalidated hybrid memory)" if hybrid_config is not None else " Peak"
     print(f"Rank {rank}{memory_label}: {peak_vram_mib:<.2f}MiB\n", end="")
     print(f"Rank {rank} Wall: {duras_wall} Avg Wall: {sum(duras_wall[1:]) / (iterations - 1):.2f}\n", end="")
@@ -725,6 +802,11 @@ if __name__ == "__main__":
         help="Use Transformer Engine's fused cross-entropy (vendored source, Triton). Simulated as one fused event per direction.")
     parser.add_argument("--fused_cross_entropy", action="store_true",
         help="Use Megatron's native fused cross-entropy (cross_entropy_loss_fusion=True) instead of the unfused default.")
+    parser.add_argument("--ult_loop", action="store_true",
+        help="Align the training loop with ult-trainer's plan runs: replicated Adam with an FP32 "
+             "gradient all-reduce, DP reduce overlapped on the first stage only, one on-device batch "
+             "reused, ranks start each step together, and the reported step time stops before the "
+             "optimizer step. docs/harness_vs_ult_trainer_audit.md section B.")
     parser.add_argument("--lazy_nccl_init", action="store_true",
         help="Initialise torch.distributed without device_id (lazy NCCL communicators, as Megatron "
              "does): unbatched pipeline P2P then uses one communicator and stream per pair of ranks "
@@ -854,6 +936,7 @@ if __name__ == "__main__":
         stage_tp=args.stage_tensor_parallel_sizes,
         overlap_p2p=args.overlap_p2p,
         lazy_nccl_init=args.lazy_nccl_init,
+        ult_loop=args.ult_loop,
         fused_cross_entropy=args.fused_cross_entropy,
         te_cross_entropy=args.te_cross_entropy,
     )

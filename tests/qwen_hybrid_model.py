@@ -232,12 +232,16 @@ def drop_unused_mtp_output_weight(model):
     return True
 
 
-def finalize_hybrid_grads(model, *args, **kwargs):
-    """Retain Megatron DP/QK reductions and sum shared GDN scales across TP."""
+def finalize_hybrid_grads(model, *args, reduce_out_norm=True, **kwargs):
+    """Retain Megatron DP/QK reductions and sum shared GDN scales across TP.
+
+    reduce_out_norm=False skips the GDN out_norm all-reduces, as Megatron 0.19 does."""
     from megatron.core import parallel_state
     from megatron.core.distributed import finalize_model_grads
 
     finalize_model_grads(model, *args, **kwargs)
+    if not reduce_out_norm:
+        return
     group = parallel_state.get_tensor_model_parallel_group()
     if torch.distributed.get_world_size(group) == 1:
         return

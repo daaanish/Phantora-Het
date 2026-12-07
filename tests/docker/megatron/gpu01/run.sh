@@ -23,6 +23,10 @@
 #   --lazy-nccl-init  init_process_group without device_id, as Megatron does: unbatched pipeline
 #                     P2P gets one NCCL communicator and stream per pair of ranks, not the world
 #                     communicator's single stream (docs/overlap_p2p.md).
+#   --ult-loop        ult-trainer's training loop: replicated Adam with an FP32 gradient
+#                     all-reduce, DP reduce overlapped on the first stage only, one on-device
+#                     batch reused, ranks start each step together, step time stops before the
+#                     optimizer step (docs/harness_vs_ult_trainer_audit.md section B).
 #   --overlap-p2p     overlap pipeline P2P with backward compute in 1F1B (Zhuocong's
 #                     overlap_p2p_comm, ported in tests/p2p_overlap.py; turns batched P2P off).
 #                     Needs --pp > 1. Default: blocking, batched P2P, as in every run before it
@@ -60,7 +64,7 @@ source "$here/paths.sh"
 name=${1:?usage: run.sh <name> --preset P --seq N [options]}; shift
 [[ $name =~ ^[A-Za-z0-9._-]+$ ]] || ph_die "name may use letters, digits, . _ - only"
 preset="" seq="" stages="discovery,profile,replay" base_db="" mb=1 ga=8 tp=2 iters=4 vram=97887
-sim_log=debug expandable="" allow_unpushed=0 mtp="" pp=1 dp=1 stage_layers="" phases=0 compile_cache=1 stage_tp="" tp_given=0 overlap_p2p="" lazy_nccl="" fused_ce="" te_ce="" cluster=""
+sim_log=debug expandable="" allow_unpushed=0 mtp="" pp=1 dp=1 stage_layers="" phases=0 compile_cache=1 stage_tp="" tp_given=0 overlap_p2p="" lazy_nccl="" ult_loop="" fused_ce="" te_ce="" cluster=""
 while (( $# )); do
     case $1 in
         --preset) preset=$2; shift 2;; --seq) seq=$2; shift 2;; --stages) stages=$2; shift 2;;
@@ -71,7 +75,7 @@ while (( $# )); do
         --phases) phases=1; shift;;
         --no-compile-cache) compile_cache=0; shift;;
         --pp) pp=$2; shift 2;; --dp) dp=$2; shift 2;; --stage-layers) stage_layers=$2; shift 2;;
-        --stage-tp) stage_tp=$2; shift 2;; --overlap-p2p) overlap_p2p=1; shift;; --lazy-nccl-init) lazy_nccl=1; shift;;
+        --stage-tp) stage_tp=$2; shift 2;; --overlap-p2p) overlap_p2p=1; shift;; --lazy-nccl-init) lazy_nccl=1; shift;; --ult-loop) ult_loop=1; shift;;
         --fused-ce) fused_ce=1; shift;; --te-ce) te_ce=1; shift;;
         --cluster) [[ -f $2 ]] || ph_die "--cluster: no file $2"; cluster=$(cd "$(dirname "$2")" && pwd)/$(basename "$2"); shift 2;;
         *) ph_die "unknown option $1";;
@@ -131,7 +135,7 @@ json.dump(dict(name="$name", commit="$commit", preset="$preset", sequence_length
                # embeddings are untied when the first and last stage differ in TP (HybridConfig.tie_embeddings)
                embeddings_untied_by_stage_tp=bool("$stage_tp") and "$stage_tp".split(",")[0] != "$stage_tp".split(",")[-1],
                world_size=$world, iterations=$iters, vram_mib=$vram, mtp_layers=$mtp,
-               overlap_p2p_comm=bool("$overlap_p2p"), batch_p2p_comm=not "$overlap_p2p", lazy_nccl_init=bool("$lazy_nccl"),
+               overlap_p2p_comm=bool("$overlap_p2p"), batch_p2p_comm=not "$overlap_p2p", lazy_nccl_init=bool("$lazy_nccl"), ult_loop=bool("$ult_loop"),
                cross_entropy_loss_fusion=bool("$fused_ce"), cross_entropy_fusion_impl="native" if "$fused_ce" else None,
                te_cross_entropy="transformer_engine 2.9.0 (vendored)" if "$te_ce" else None,
                stages="$stages".split(","), base_db="$base_db" or None, sim_log_level="$sim_log",
@@ -139,7 +143,7 @@ json.dump(dict(name="$name", commit="$commit", preset="$preset", sequence_length
                real_expandable_segments=bool($expandable), real_compile_cache=bool($compile_cache),
                host="$(hostname)"), open(sys.argv[1], "w"), indent=1)
 P
-ph_log "run $run: $preset seq $seq, tp ${stage_tp:-$tp}${stage_tp:+ (per stage)} pp $pp dp $dp${stage_layers:+ split $stage_layers}, mtp $mtp, p2p $([[ -n $overlap_p2p ]] && echo overlapped || echo blocking)${lazy_nccl:+, lazy NCCL init}${fused_ce:+, fused cross-entropy}${te_ce:+, Transformer Engine cross-entropy}, stages $stages, commit ${commit:0:8}"
+ph_log "run $run: $preset seq $seq, tp ${stage_tp:-$tp}${stage_tp:+ (per stage)} pp $pp dp $dp${stage_layers:+ split $stage_layers}, mtp $mtp, p2p $([[ -n $overlap_p2p ]] && echo overlapped || echo blocking)${lazy_nccl:+, lazy NCCL init}${ult_loop:+, ult-trainer loop}${fused_ce:+, fused cross-entropy}${te_ce:+, Transformer Engine cross-entropy}, stages $stages, commit ${commit:0:8}"
 scratch=$(mktemp -d "$PH_SCRATCH/ph-run-XXXXXX")
 trap 'rm -rf -- "$scratch"' EXIT
 
@@ -149,7 +153,7 @@ simulate() {  # <perf-db> <stage> <log-level> [phases]
         --torch-prefix "$torch_dir/torch-deps" --causal-prefix "$PH_ENV/causal-deps" --upgraded-prefix "$PH_ENV/upgraded-deps" \
         --perf-db "$1" --calibrated-netconfig "$g/netconfig.toml" --output-dir "$out" \
         --preset "$preset" --sequence-length "$seq" --micro-batch-size "$mb" --gradient-accumulation "$ga" \
-        --tensor-parallel-size "$tp" --pipeline-parallel-size "$pp" --data-parallel-size "$dp" ${stage_layers:+--pipeline-stage-layers "$stage_layers"} ${stage_tp:+--stage-tp "$stage_tp"} --iterations "$iters" --vram-mib "$vram" --sim-log-level "$3" --mtp-layers "$mtp" ${overlap_p2p:+--overlap-p2p} ${lazy_nccl:+--lazy-nccl-init} ${fused_ce:+--fused-ce} ${te_ce:+--te-ce} ${cluster:+--cluster "$cluster"} ${4:+--phase-timings} \
+        --tensor-parallel-size "$tp" --pipeline-parallel-size "$pp" --data-parallel-size "$dp" ${stage_layers:+--pipeline-stage-layers "$stage_layers"} ${stage_tp:+--stage-tp "$stage_tp"} --iterations "$iters" --vram-mib "$vram" --sim-log-level "$3" --mtp-layers "$mtp" ${overlap_p2p:+--overlap-p2p} ${lazy_nccl:+--lazy-nccl-init} ${ult_loop:+--ult-loop} ${fused_ce:+--fused-ce} ${te_ce:+--te-ce} ${cluster:+--cluster "$cluster"} ${4:+--phase-timings} \
         > "$run/$2.log" 2>&1 || rc=$?
     local o; o=$(ls -d "$out"/discover-* 2>/dev/null | head -1)
     mkdir -p "$run/$2"
@@ -228,7 +232,7 @@ real_pass() {  # <stage dir: real | phases-real | trace-real> [phases | trace]
     APPTAINERENV_CUDA_VISIBLE_DEVICES="$gpus" APPTAINERENV_QH_TORCH_REVISION="$torch_rev" APPTAINERENV_QH_TP=$tp \
     APPTAINERENV_QH_PRESET=$preset APPTAINERENV_QH_SEQ=$seq APPTAINERENV_QH_MB=$mb APPTAINERENV_QH_GBS=$((mb * ga * dp)) \
     APPTAINERENV_QH_ITERS=$iters APPTAINERENV_QH_EXPANDABLE=$expandable APPTAINERENV_QH_MTP=$mtp \
-    APPTAINERENV_QH_PP=$pp APPTAINERENV_QH_DP=$dp APPTAINERENV_QH_STAGE_LAYERS="$stage_layers" APPTAINERENV_QH_STAGE_TP="$stage_tp" APPTAINERENV_QH_OVERLAP_P2P="$overlap_p2p" APPTAINERENV_QH_LAZY_NCCL="$lazy_nccl" APPTAINERENV_QH_FUSED_CE="$fused_ce" APPTAINERENV_QH_TE_CE="$te_ce" \
+    APPTAINERENV_QH_PP=$pp APPTAINERENV_QH_DP=$dp APPTAINERENV_QH_STAGE_LAYERS="$stage_layers" APPTAINERENV_QH_STAGE_TP="$stage_tp" APPTAINERENV_QH_OVERLAP_P2P="$overlap_p2p" APPTAINERENV_QH_LAZY_NCCL="$lazy_nccl" APPTAINERENV_QH_ULT_LOOP="$ult_loop" APPTAINERENV_QH_FUSED_CE="$fused_ce" APPTAINERENV_QH_TE_CE="$te_ce" \
     APPTAINERENV_QH_REAL_DIR="$1" APPTAINERENV_QH_PHASES="$([[ ${2:-} == phases ]] && echo 1)" APPTAINERENV_QH_TRACE="$([[ ${2:-} == trace ]] && echo 1)" APPTAINERENV_QH_COMPILE_CACHE="$cenv" \
         timeout -k 25 3600 apptainer exec --containall --cleanenv --nv \
         --bind "$binds_common,$scratch/rcache:/qh-cache$cbind" --pwd /qh-run "$PH_SIF" bash "/qh-src/tests/docker/megatron/gpu01/real_inside.sh" \
