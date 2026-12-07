@@ -1027,6 +1027,15 @@ and strict replay are still pending. Current position: "Status as of 2026-11-23"
   `gpu01:~/Phantora/a100/bundle-55a2bfb-20261207`; dry run in the stock CUDA image on gpu01
   stores everything except 88 non-positive compute keys and the 3 `te_cross_entropy` keys that
   do not fit. `tests/docker/megatron/a100/README.md`, `results/qwen35_a100_plans/README.md`.
+- 2026-12-07: Second A100 session done (RunPod A100-SXM4-80GB, 671 s of profiling, bundle
+  `55a2bfb`): 1,000 compute, 1 memcpy, 164 fused rows added; merged database
+  `gpu01:~/Phantora/a100/db-a100-sxm4-80gb-20261207b`. Replays of the 16 plan points (`a100new-*`,
+  `702b5ac`, `--te-ce --lazy-nccl-init --ult-loop`, context 131,072): with the 8 x 1.97 GB/s node
+  link Phantora is +0.4% to -10.5% against the eight measurements (mean absolute error 7.5%
+  blocking, 6.3% overlap); with inter-node transfers free, 6 to 28% below. The aligned model is
+  now below the measurements almost everywhere; the inter-node model decides the size of the
+  error. Decision (Danish): `--ult-loop` is always on, harness-loop keys are not pursued.
+  `results/qwen35_a100_plans/README.md`, `tests/docker/megatron/a100/README.md`.
 
 ## Sources
 

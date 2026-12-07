@@ -292,6 +292,61 @@ The 109 A100 key discoveries ran on the same machine's CPUs at the same time.
 All three exit 0 with finite losses. Lazy init changes scheduling only for unbatched P2P at
 PP >= 3, which two GPUs cannot run; this shows only that the flag works on real NCCL.
 
+## New layers with the new kernels timed on the A100 (2026-12-07, second pod session)
+
+Runs `a100new-*` at commit `702b5ac` (`gpu01:~/Phantora/a100/replays-20261207-newdb`), flags
+`--te-ce --lazy-nccl-init --ult-loop`, database `gpu01:~/Phantora/a100/db-a100-sxm4-80gb-20261207b`
+(first database plus the second session's rows: Transformer Engine norm, FLA convolution, joint
+`l2norm`, FP32 gradient accumulation, optimizer keys; `tests/docker/megatron/a100/README.md`).
+Otherwise as under Conditions: Qwen3.5-0.8B, preset `0.8b` (24 layers), MTP 1, flash attention,
+context 131,072, micro-batch 1, global batch 32, 4 iterations. Step = slowest rank, mean of
+iterations 2 to 4, before the optimizer step, from the `Rank N Time` lines. No fused key is
+missing in any run; 26 or 42 compute keys per run are charged zero (the `ConvDType` and `Dropout`
+keys that time non-positive on the GPU). These replace the lower bounds of the section "Layers
+aligned with ult-trainer", which stay above as recorded.
+
+| Plan | P2P | Measured s | Lower bound before (inter-node free) | Inter-node free | 8 x 1.97 GB/s node link |
+|---|---|---:|---:|---:|---:|
+| GPU-IP nodes3 (4x8, 8x16, DP 2) | blocking | 37.22 | 30.26 | 31.73 (-14.7%) | 37.37 (+0.4%) |
+| GPU-IP nodes4 (4x5, 4x8, 8x11, DP 2) | blocking | 30.68 | 24.77 | 25.86 (-15.7%) | 28.51 (-7.1%) |
+| GPU-IP nodes5 (4x5, 8x12, 8x7, DP 2) | blocking | 27.96 | 19.37 | 20.15 (-27.9%) | 25.10 (-10.2%) |
+| Sailor nodes3 (8x8, 8x9, 8x7, DP 1) | blocking (assumed) | 47.36 | 36.77 | 38.18 (-19.4%) | 42.40 (-10.5%) |
+| Sailor nodes4 (8x12, 8x12, DP 2) | blocking (assumed) | 30.86 | 24.60 | 25.74 (-16.6%) | 27.93 (-9.5%) |
+| GPU-IP nodes3 | overlap | 33.43 | 29.90 | 31.37 (-6.2%) | 31.73 (-5.1%) |
+| GPU-IP nodes4 (8x12, 8x12, DP 2) | overlap | 27.66 | 24.47 | 25.62 (-7.4%) | 26.03 (-5.9%) |
+| GPU-IP nodes5 | overlap | 24.08 | 19.20 | 19.97 (-17.1%) | 22.16 (-8.0%) |
+
+Mean absolute error against the measurement:
+
+| | Planner estimate | Inter-node free | 8 x 1.97 GB/s node link |
+|---|---:|---:|---:|
+| 5 blocking points | 9.4% | 18.9% | 7.5% |
+| 3 overlap points | 4.4% | 10.2% | 6.3% |
+
+- Timing the new kernels adds 0.8 to 1.5 s per step to the lower bounds. The aligned model is
+  now below the measurement on 15 of the 16 values (nodes3 blocking with the node link is +0.4%).
+- With the node link the error is 0 to 10.5% and has the same sign as the planners' (they are
+  2 to 17% below). With inter-node transfers free it is 6 to 28% below, so the result depends
+  on the inter-node model, which is still not settled (see Open).
+- nodes5 is the furthest below in both modes, as expected from the lower bounds.
+- Not established: whether the remaining gap is network, the unaligned items (attention
+  backend, fused weight-gradient accumulation, eager helpers, NaN checks), or host-side time
+  the simulator does not charge.
+
+Estimate-only plans, same runs and conventions, 8 x 1.97 GB/s node link; percentage relative to
+the planner's estimate (the earlier table below used the old layers and the harness loop):
+
+| Plan | GPUs | Layout | DP | P2P | Planner estimate s | Phantora s |
+|---|---:|---|---:|---|---:|---:|
+| GPU-IP nodes2 | 16 | 4x5, 4x8, 8x11 | 1 | blocking | 54.63 | 55.17 (+1.0%) |
+| GPU-IP nodes6 | 48 | 4x8, 8x16 | 4 | blocking | 17.90 | 19.48 (+8.8%) |
+| GPU-IP nodes8 | 64 | 8x12, 8x12 | 4 | blocking | 15.09 | 14.71 (-2.5%) |
+| GPU-IP nodes10 | 80 | 4x5, 8x12, 8x7 | 4 | blocking | 12.73 | 13.95 (+9.6%) |
+| Sailor nodes2 | 16 | 8x12, 8x12 | 1 | blocking (assumed) | 56.05 | 54.37 (-3.0%) |
+| GPU-IP nodes2 | 16 | 4x5, 4x8, 8x11 | 1 | overlap | 51.32 | 49.74 (-3.1%) |
+| GPU-IP nodes6 | 48 | 4x8, 8x16 | 4 | overlap | 17.15 | 16.95 (-1.2%) |
+| GPU-IP nodes8 | 64 | 8x12, 8x12 | 4 | overlap | not recorded here | 13.83 |
+
 ## Plans with an estimate only
 
 Phantora with the 8 × 1.97 GB/s node link; percentage relative to the planner's estimate.

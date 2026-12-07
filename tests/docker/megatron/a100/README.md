@@ -4,7 +4,7 @@ Goal: a Phantora timing database for the NVIDIA A100 80 GB, the GPU Zhuocong's l
 target (Qwen3.5-0.8B, context 131,072, 16 to 256 GPUs), from one rented GPU and as little paid
 time as possible.
 
-Status (2026-12-05): steps 1 to 4 are done and the pod script passes a dry run on gpu01.
+Status (2026-12-07): two pod sessions done; current database `db-a100-sxm4-80gb-20261207b` (see "Second session: the pod run"). The original status line read: steps 1 to 4 are done and the pod script passes a dry run on gpu01.
 Nothing has run on an A100 yet. Details under "State" at the end.
 
 ## Second session: what changed on 2026-12-07 (read before profiling again)
@@ -44,6 +44,18 @@ micro-batch 1, `--te-ce --lazy-nccl-init --ult-loop`.
 | Bundle | `~/Phantora/a100/bundle-55a2bfb-20261207` (5.3 GB, with `te-deps`; torch `…-sm80_120`; 8 system libraries in `syslibs/`) |
 | Dry run, gpu01 GPU 1 (Blackwell), stock `nvidia/cuda:12.8.0-devel-ubuntu22.04`, `QH_CUDA_ARCH=sm_120` | `~/Phantora/a100/dryruns/20261207-021101-fullkeys3-gpu01-blackwell`, 806 s, exit 11 (failed keys, as expected): 1,000 of 1,088 compute stored (82 `ConvDType` and 6 `Dropout` timed non-positive, none out of memory), 1 of 1 memcpy, 164 of 167 fused. The 3 failures are the `te_cross_entropy` backward keys that also failed on the A100 (context 65,536 with shard 248,320; 131,072 with 248,320 and 124,160). Checked per run: every compute key of all 109 runs is stored or non-positive; fused keys are all stored except those 3, which 7 runs need (contexts 65,536 TP 1 and 131,072 TP 1 or 2). First execution of `te-deps` with the sm80_120 torch and of Transformer Engine in the stock image: works. 85 fused keys warn "profiler captured 18 or 19 of 20 iterations" and were stored |
 | Still untested | Transformer Engine and the FLA convolution on an sm_80 GPU |
+
+### Second session: the pod run (2026-12-07)
+
+| Item | State |
+|---|---|
+| Pod | RunPod NVIDIA A100-SXM4-80GB (81,920 MiB, driver 595.112.07), Ubuntu 22.04.5, CUDA toolkit at `/usr/local/cuda`, 30 GB root disk, no `/workspace` volume, no `rsync` (tar over SSH both ways) |
+| Transfer | gpu01's public key appended on the pod; tar pipe gpu01 -> pod, 58,275 files (count compared; no checksum, at Danish's request) |
+| Profile | `gpu01:~/Phantora/a100/pod-runs/20261207-152855-a100-newlayers` (pod clock 15:28:55 to 15:40:06, 671 s, exit 11): 1,000 of 1,088 compute stored (82 `ConvDType`, 6 `Dropout` non-positive; none out of memory), 1 of 1 memcpy, 164 of 167 fused. Failed: the same 3 `te_cross_entropy` backward keys. No "no kernel image" error; 85 fused keys warn "captured 19 of 20 iterations" and were stored. Copy back: 113 files, count compared, plus `pod.out` |
+| Database | `gpu01:~/Phantora/a100/db-a100-sxm4-80gb-20261207b` = first database + this run's rows: 4,474 compute, 84 memcpy, 353 fused; provenance records of old and new fused rows are identical. The first database is unchanged |
+| Replays | 24 runs `a100new-*` (`~/Phantora/a100/replays-20261207-newdb`), all exit 0, no fused key missing. `results/qwen35_a100_plans/README.md` |
+| Harness loop (no `--ult-loop`) | Checked with 25 discoveries (`a100k2h-*`, `keygrid-20261207-harnessloop{,2}`): the 9 grid configurations need no key beyond the list; plan points with DP > 1 need more (list in `~/Phantora/a100/keys-20261207b`, 16 plan points). Not profiled: Danish decided on 2026-12-07 that `--ult-loop` is always on |
+| Not covered | micro-batch sizes other than 1; the unfused loss with the new layers; DP 3 plans and plans above 127 ranks (cannot be discovered); the 3 `te_cross_entropy` keys (context 65,536 TP 1; 131,072 TP 1 and 2) |
 
 Dry-run command (bundle bound at the pod path; move `runs/` out of the bundle afterwards):
 
