@@ -161,7 +161,17 @@ def build_thunk(key, kernels, torch_api=None, allocator=None):
     output = output[0] if isinstance(output, tuple) else output
     gradient = allocator(key["grad_output"], "grad_output")
     if key["op"] == "te_rmsnorm":
-        inputs = leaves_override
+        # Transformer Engine frees its backward state after one backward pass, so the saved
+        # graph cannot be replayed as for the other kernels. Each call runs forward and backward
+        # on a fresh graph; main() times the forward alone as well and subtracts it.
+        x, weight = leaves_override
+        leaves = [value for value, info in zip((x, weight), key["inputs"]) if info["requires_grad"]]
+
+        def forward_backward():
+            return torch_api.autograd.grad(function(x), leaves, grad_outputs=gradient, allow_unused=False)
+
+        forward_backward.subtract = lambda: function(x)
+        return forward_backward
     leaves = [value for value, info in zip(inputs, key["inputs"]) if info is not None and info["requires_grad"]]
     return lambda: torch_api.autograd.grad(output, leaves, grad_outputs=gradient, retain_graph=True, allow_unused=False)
 
@@ -240,8 +250,16 @@ def main():
         raise ValueError("existing output tables require a validated GPU manifest")
     from bench import time_kernel, time_wall
     timer = time_kernel if args.method == "cupti_kernel_sum" else time_wall
-    result = merge_profile(args.out / "gdn.csv", read_keys(args.keys), source,
-        lambda key: timer(checked_thunk(key, kernels, torch), args.warmup, args.iters))
+    def measure(key):
+        thunk = checked_thunk(key, kernels, torch)
+        nanos = timer(thunk, args.warmup, args.iters)
+        if hasattr(thunk, "subtract"):   # forward + backward on a fresh graph, minus the forward alone
+            nanos -= timer(thunk.subtract, args.warmup, args.iters)
+            if nanos <= 0:
+                raise RuntimeError("backward time not positive after subtracting the forward")
+        return nanos
+
+    result = merge_profile(args.out / "gdn.csv", read_keys(args.keys), source, measure)
     result.update(device_metadata=device_metadata(torch), provenance=source, warmup=args.warmup, iters=args.iters, memory_validated=False)
     if result["committed"] and not manifest.exists():
         atomic_text(manifest, f"# Phantora performance database\n\n- **GPU:** {args.gpu_name}\n- **Schema version:** 1\n")
