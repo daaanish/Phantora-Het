@@ -5,7 +5,7 @@ target (Qwen3.5-0.8B, context 131,072, 16 to 256 GPUs), from one rented GPU and 
 time as possible.
 
 Status (2026-12-07): two pod sessions done; current database `db-a100-sxm4-80gb-20261207b` (see "Second session: the pod run"). The original status line read: steps 1 to 4 are done and the pod script passes a dry run on gpu01.
-Nothing has run on an A100 yet. Details under "State" at the end.
+Details of the first session under "State" at the end.
 
 ## Second session: what changed on 2026-12-07 (read before profiling again)
 
