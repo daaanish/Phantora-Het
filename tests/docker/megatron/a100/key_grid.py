@@ -5,8 +5,14 @@ Every command is GPU-free (--stages discovery) against an empty database, so eac
 every key it needs. union_keys.py merges the lists. All runs: Qwen3.5-0.8B, preset 0.8b
 (24 decoder layers, 18 GDN + 6 gated full attention), MTP 1, micro-batch 1, flash attention.
 
-usage: key_grid.py <empty-db> [--plans DIR]     prints one command per line
+usage: key_grid.py <base-db> [--plans DIR] [--loss te|unf|both] [--prefix P] [--extra FLAGS]
+  prints one command per line
   --plans DIR   Zhuocong's planner output (gpu-ip/output_plan); adds each A100 plan's stages
+  --loss        which loss runs of part A to print (default both)
+  --prefix P    run-name prefix (default a100k)
+  --extra FLAGS run.sh flags appended to every command, e.g. "--lazy-nccl-init --ult-loop"
+<base-db> is an empty database for a first key list, or an existing database of the target GPU:
+then each run lists only the keys that database lacks (second A100 session, 2026-12-07).
 
 Part A, context-dependent keys: every context length x TP x loss, once at PP 1 DP 1 and once
 at PP 2 DP 2 (adds pipeline P2P and data-parallel keys).
@@ -20,6 +26,9 @@ import argparse, glob, json, os
 parser = argparse.ArgumentParser()
 parser.add_argument("empty_db")
 parser.add_argument("--plans")
+parser.add_argument("--loss", choices=("te", "unf", "both"), default="both")
+parser.add_argument("--prefix", default="a100k")
+parser.add_argument("--extra", default="")
 args = parser.parse_args()
 
 CONTEXTS = (2048, 8192, 16384, 32768, 65536, 131072)   # the lengths Zhuocong's profiles exist for
@@ -33,20 +42,22 @@ def run(name, seq, loss, tp=None, pp=1, dp=1, stage_tp=None, stage_layers=None):
     if key in seen:
         return
     seen.add(key)
-    parts = [f"run.sh a100k-{name}", "--preset 0.8b", f"--seq {seq}", f"--pp {pp}", f"--dp {dp}",
+    parts = [f"run.sh {args.prefix}-{name}", "--preset 0.8b", f"--seq {seq}", f"--pp {pp}", f"--dp {dp}",
              "--stages discovery", f"--base-db {args.empty_db}", f"--vram-mib {VRAM}", "--sim-log info"]
     parts.append(f"--stage-tp {','.join(map(str, stage_tp))}" if stage_tp else f"--tp {tp}")
     if stage_layers:
         parts.append(f"--stage-layers {','.join(map(str, stage_layers))}")
     if loss == "te":
         parts.append("--te-ce")
+    if args.extra:
+        parts.append(args.extra)
     lines.append(" ".join(parts))
 
 
 for seq in CONTEXTS:
     k = f"k{seq // 1024}"
     for tp in TPS:
-        for loss in ("te", "unf"):
+        for loss in (("te", "unf") if args.loss == "both" else (args.loss,)):
             run(f"{k}-tp{tp}-pp1dp1-{loss}", seq, loss, tp=tp)
             run(f"{k}-tp{tp}-pp2dp2-{loss}", seq, loss, tp=tp, pp=2, dp=2)
 for pp in (3, 4, 6, 8, 12):

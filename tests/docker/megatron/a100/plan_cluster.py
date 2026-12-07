@@ -29,10 +29,10 @@ dp = plan["pipeline_parallel"]["dp_degree"]
 capacity = {node["node_id"]: node["gpu_count"] for node in plan["nodes"]}
 order, used, rank_nodes = [], {}, []
 for stage in stages:
-    assert len(stage["node_ids"]) == dp and len(stage["gpu_ids"]) == dp, "one node per replica expected"
+    assert len(stage["node_ids"]) == dp, "one node per replica expected"
     for replica in range(dp):
         node = stage["node_ids"][replica]
-        assert len(stage["gpu_ids"][replica]) == stage["tp_degree"]
+        assert "gpu_ids" not in stage or len(stage["gpu_ids"][replica]) == stage["tp_degree"]   # Sailor plans list no GPU ids
         if node not in order:
             order.append(node)
         used[node] = used.get(node, 0) + stage["tp_degree"]
