@@ -46,7 +46,27 @@ def load_kernels(gpu, method):
         if not getattr(function, "__module__", "").startswith(prefix):
             raise RuntimeError(f"unexpected/placeholder kernel implementation: {name}")
     kernels["te_cross_entropy"] = load_te_cross_entropy()
+    from fla.modules.convolution import causal_conv1d
+    if not getattr(causal_conv1d, "__module__", "").startswith("fla."):
+        raise RuntimeError("unexpected/placeholder kernel implementation: fla_causal_conv1d")
+    kernels["fla_causal_conv1d"] = causal_conv1d
+    kernels["te_rmsnorm"] = te_rmsnorm_kernel
     return torch, kernels, source
+
+
+def te_rmsnorm_kernel(x, weight, eps, zero_centered_gamma):
+    """Transformer Engine's RMSNorm on the given weight, built as Megatron's TENorm builds it.
+    Transformer Engine is loaded only when a te_rmsnorm key is profiled (QH_TE_PATH, see
+    qwen_hybrid_model.load_te_rmsnorm). Module construction is outside the timed call."""
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    try:
+        from qwen_hybrid_model import load_te_rmsnorm
+    finally:
+        sys.path.pop(0)
+    module = load_te_rmsnorm()(x.shape[-1], eps=eps, sequence_parallel=False, zero_centered_gamma=zero_centered_gamma,
+                               params_dtype=weight.dtype, device=x.device)
+    module.weight = weight if isinstance(weight, type(module.weight)) else type(module.weight)(weight)
+    return module
 
 
 def load_te_cross_entropy():
@@ -84,7 +104,8 @@ def build_thunk(key, kernels, torch_api=None, allocator=None):
         import torch as torch_api
     key = json.loads(canonical_key(key))
     names = {"l2norm": ["x"], "causal_conv1d": ["x", "weight", "bias"],
-             "chunk_gated_delta_rule": ["q", "k", "v", "g", "beta"], "te_cross_entropy": ["logits"]}[key["op"]]
+             "chunk_gated_delta_rule": ["q", "k", "v", "g", "beta"], "te_cross_entropy": ["logits"],
+             "fla_causal_conv1d": ["x", "weight", "bias"], "te_rmsnorm": ["x", "weight"]}[key["op"]]
     allocator = allocator or (lambda info, name: allocate_strided(info, name, torch_api))
     inputs = [allocator(info, name) if info is not None else None for name, info in zip(names, key["inputs"])]
     if key["op"] == "chunk_gated_delta_rule" and key["options"]["use_qk_l2norm_in_kernel"] == "false":
@@ -101,6 +122,18 @@ def build_thunk(key, kernels, torch_api=None, allocator=None):
         logits = inputs[0]
         target = torch_api.randint(0, logits.shape[-1], tuple(logits.shape[:2]), device=logits.device)
         function, inputs, kwargs = (lambda x: kernels["te_cross_entropy"](x, target, 0.0, False, None, -100, False)), [logits], {}
+    elif key["op"] == "fla_causal_conv1d":
+        # Megatron 0.19's call; FLA returns (output, final_state)
+        convolution, activation = function, None if options["activation"] == "none" else options["activation"]
+        function, kwargs = (lambda x, weight, bias: convolution(
+            x=x, weight=weight, bias=bias, activation=activation, initial_state=None,
+            output_final_state=False, cu_seqlens=None)[0]), {}
+    elif key["op"] == "te_rmsnorm":
+        # the weight must be a leaf parameter of the kernel module; the module is built once, here
+        module = function(inputs[0], inputs[1], option_float(options["eps"]), options["zero_centered_gamma"] == "true")
+        inputs = [inputs[0]]
+        leaves_override = [inputs[0], module.weight]
+        function, kwargs = module, {}
     elif key["op"] == "l2norm":
         kwargs = dict(eps=option_float(options["eps"]), output_dtype=getattr(torch_api, options["output_dtype"]))
     elif key["op"] == "causal_conv1d":
@@ -119,6 +152,8 @@ def build_thunk(key, kernels, torch_api=None, allocator=None):
     output = forward()
     output = output[0] if isinstance(output, tuple) else output
     gradient = allocator(key["grad_output"], "grad_output")
+    if key["op"] == "te_rmsnorm":
+        inputs = leaves_override
     leaves = [value for value, info in zip(inputs, key["inputs"]) if info is not None and info["requires_grad"]]
     return lambda: torch_api.autograd.grad(output, leaves, grad_outputs=gradient, retain_graph=True, allow_unused=False)
 

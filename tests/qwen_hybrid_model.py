@@ -7,8 +7,43 @@ import torch
 from torch import nn
 
 
+_TE_RMSNORM = None
+
+
+def load_te_rmsnorm():
+    """Transformer Engine's RMSNorm module class, for real runs. ult-trainer builds every norm
+    from Transformer Engine (transformer_impl="transformer_engine"): te.pytorch.RMSNorm for the
+    standalone norms and LayerNormLinear, whose norm half is the same kernel, for the pre-norms.
+
+    Transformer Engine is loaded from QH_TE_PATH (default /qh-te) and its Python modules are
+    dropped from sys.modules afterwards, so Megatron, which looks for the package when its own
+    modules are imported, keeps taking its local code paths; only the norm changes."""
+    global _TE_RMSNORM
+    if _TE_RMSNORM is None:
+        import sys
+        path = os.environ.get("QH_TE_PATH", "/qh-te")
+        sys.path.insert(0, path)
+        try:
+            from transformer_engine.pytorch import RMSNorm
+        except ImportError as error:
+            raise RuntimeError(
+                f"Transformer Engine is needed for the norms of a real run and was not found under {path} "
+                "(QH_TE_PATH); see tests/docker/megatron/gpu01/README.md") from error
+        finally:
+            sys.path.remove(path)
+            for name in [n for n in sys.modules if n == "transformer_engine" or n.startswith("transformer_engine.")]:
+                del sys.modules[name]
+        _TE_RMSNORM = RMSNorm
+    return _TE_RMSNORM
+
+
 class QwenRMSNorm(nn.Module):
-    """Qwen pre/post/QK norm: FP32 normalization and zero-centered scale."""
+    """Qwen norm (pre, post, Q/K, GDN output) as ult-trainer runs it: Transformer Engine's
+    RMSNorm kernel with zero-centered scale, in the activation's dtype.
+
+    Until 2026-12-06 this was an FP32 chain of elementwise operations; see
+    docs/harness_vs_ult_trainer_audit.md (A1, A2, A10). Under Phantora the kernel is one fused
+    event per direction (qwen_hybrid_kernels.te_rmsnorm), timed on the real kernel."""
 
     def __init__(self, config, hidden_size, eps=1e-6):
         super().__init__()
@@ -17,25 +52,24 @@ class QwenRMSNorm(nn.Module):
         device = "cpu" if cpu_init else torch.cuda.current_device()
         self.weight = nn.Parameter(torch.zeros(hidden_size, dtype=config.params_dtype, device=device))
         self.weight.sequence_parallel = config.sequence_parallel
+        if os.environ.get("PHANTORA") is None:
+            # Megatron's TENorm arguments. The kernel module is kept out of this module's
+            # registry and uses this module's weight, so parameter names stay as they were.
+            kernel = load_te_rmsnorm()(hidden_size, eps=eps, sequence_parallel=config.sequence_parallel,
+                                       zero_centered_gamma=True, params_dtype=config.params_dtype, device=device)
+            kernel.weight = self.weight
+            object.__setattr__(self, "_kernel", kernel)
 
     def forward(self, x):
-        value = x.float()
-        value = value * torch.rsqrt(value.square().mean(-1, keepdim=True) + self.eps)
-        return (value * (1 + self.weight.float())).to(x.dtype)
+        if os.environ.get("PHANTORA") is None:
+            return self._kernel(x)
+        from qwen_hybrid_kernels import install_simulation_kernels
+        return install_simulation_kernels().te_rmsnorm(x, self.weight, self.eps, zero_centered_gamma=True)
 
 
 class GDNOutputRMSNorm(QwenRMSNorm):
-    """Standard scale-one RMSNorm; Megatron applies the SiLU gate after this."""
-
-    def __init__(self, config, hidden_size, eps=1e-6):
-        super().__init__(config, hidden_size, eps)
-        nn.init.ones_(self.weight)
-
-    def forward(self, x):
-        value = x.float()
-        value = value * torch.rsqrt(value.square().mean(-1, keepdim=True) + self.eps)
-        # The pinned Qwen reference casts normalized values before scale/gating.
-        return self.weight * value.to(x.dtype)
+    """GDN output norm. Megatron applies the SiLU gate after it. ult-trainer builds it like the
+    other norms (zero-centered); it was scale-one here until 2026-12-06."""
 
 
 class FlashCoreAttention(nn.Module):
@@ -140,9 +174,88 @@ def transformer_overrides(workload):
     )
 
 
+def install_gdn_forward_backport():
+    """Megatron 0.19's GatedDeltaNet.forward on the 0.16.0 class (ult-trainer runs 0.19).
+
+    Differences from 0.16.0 (docs/harness_vs_ult_trainer_audit.md A3, A4):
+    - the convolution is flash-linear-attention's Triton causal_conv1d on [batch, seq, channels];
+      0.16.0 transposes to [batch, channels, seq], copies, and calls the causal-conv1d package;
+    - one l2norm over query and key together instead of one each.
+    Everything else is 0.16.0's own code. Context parallelism, packed sequences, inference and
+    deterministic mode are not part of the hybrid workload and go to the original forward."""
+    import torch.nn.functional as F
+    import megatron.core.ssm.gated_delta_net as gdn
+    cls = gdn.GatedDeltaNet
+    if getattr(cls, "_qh_forward_backport", False):
+        return
+    original = cls.forward
+
+    def forward(self, hidden_states, *args, **kwargs):
+        if len(args) > 1:
+            raise RuntimeError("GatedDeltaNet.forward backport expects keyword arguments after attention_mask")
+        if (self.config.deterministic_mode or getattr(self, "sp_size", 1) != 1
+                or any(kwargs.get(name) is not None for name in ("inference_context", "inference_params", "packed_seq_params"))):
+            return original(self, hidden_states, *args, **kwargs)
+        import fla.modules.convolution as convolution   # resolved per call: simulation installs a stand-in
+        seq_len, batch, _ = hidden_states.shape
+        qkvzba, _ = self.in_proj(hidden_states)
+        qkvzba = qkvzba.transpose(0, 1)   # s b x -> b s x
+        qkv, gate, beta, alpha = torch.split(
+            qkvzba,
+            [(self.qk_dim * 2 + self.v_dim) // self.tp_size, self.v_dim // self.tp_size,
+             self.num_value_heads // self.tp_size, self.num_value_heads // self.tp_size],
+            dim=-1,
+        )
+        gate = gate.reshape(batch, seq_len, -1, self.value_head_dim)
+        beta = beta.reshape(batch, seq_len, -1)
+        alpha = alpha.reshape(batch, seq_len, -1)
+
+        assert self.activation in ["silu", "swish"]
+        qkv, _ = convolution.causal_conv1d(
+            x=qkv,   # FLA's convolution takes [b, s, d]
+            weight=self.conv1d.weight.squeeze(1),   # d, 1, w -> d, w
+            bias=self.conv1d.bias,
+            activation=self.activation,
+            initial_state=None,
+            output_final_state=False,
+            cu_seqlens=None,
+        )
+
+        # 0.19 _prepare_qkv_for_gated_delta_rule
+        query_key, value = torch.split(qkv, [2 * self.qk_dim // self.tp_size, self.v_dim // self.tp_size], dim=-1)
+        query_key = query_key.reshape(batch, seq_len, -1, self.key_head_dim)
+        value = value.reshape(batch, seq_len, -1, self.value_head_dim)
+        if self.use_qk_l2norm:
+            query_key = gdn.l2norm(query_key.contiguous())
+        heads = self.qk_dim // self.tp_size // self.key_head_dim
+        query, key = torch.split(query_key, [heads, heads], dim=2)
+        if self.num_value_heads // self.num_key_heads > 1:
+            repeat = self.num_value_heads // self.num_key_heads
+            query = query.repeat_interleave(repeat, dim=2)
+            key = key.repeat_interleave(repeat, dim=2)
+        query, key, value = query.contiguous(), key.contiguous(), value.contiguous()
+        gate, beta, alpha = gate.contiguous(), beta.contiguous(), alpha.contiguous()
+
+        # 0.19 _compute_g_and_beta
+        g = -self.A_log.exp() * F.softplus(alpha.float() + self.dt_bias)   # in fp32
+        beta = beta.sigmoid()
+
+        core_attn_out, _ = gdn.chunk_gated_delta_rule(
+            query, key, value, g=g, beta=beta,
+            initial_state=None, output_final_state=False, use_qk_l2norm_in_kernel=False,
+        )
+        norm_out = self._apply_gated_norm(core_attn_out, gate)
+        norm_out = norm_out.reshape(batch, seq_len, -1).transpose(0, 1).contiguous()   # b s x -> s b x
+        return self.out_proj(norm_out)
+
+    cls.forward = forward
+    cls._qh_forward_backport = True
+
+
 def build_hybrid_spec(workload, pp_rank):
     require_hybrid_kernels()
     install_gate_replication_backport()
+    install_gdn_forward_backport()
     from causal_conv1d import causal_conv1d_fn
     if not callable(causal_conv1d_fn):
         raise RuntimeError("hybrid requires the fused causal_conv1d implementation")

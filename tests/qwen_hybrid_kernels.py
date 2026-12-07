@@ -113,6 +113,38 @@ class KernelAdapters:
             torch.distributed.all_gather_into_tensor(gathered, local, group=tp_group)
         return loss
 
+    def fla_causal_conv1d(self, x, weight=None, bias=None, residual=None, initial_state=None,
+                          output_final_state=False, activation=None, backend="triton", cu_seqlens=None, **kwargs):
+        """flash-linear-attention's causal_conv1d (fla.modules.convolution), the convolution
+        Megatron 0.19's GDN calls: x [batch, seq, channels], returns (output, final_state).
+        FLA's input guard makes its inputs contiguous first; that copy is issued here for real
+        so it is simulated, and the fused key always describes a contiguous input."""
+        if residual is not None or initial_state is not None or output_final_state or cu_seqlens is not None or kwargs:
+            raise ValueError("hybrid excludes residual, recurrent state and packed convolution")
+        if backend != "triton":
+            raise ValueError("only FLA's Triton convolution backend is simulated")
+        if weight is None or x.ndim != 3 or weight.ndim != 2 or weight.shape[0] != x.shape[2] or weight.shape[1] not in (2, 3, 4):
+            raise ValueError("expected convolution x[B,T,C], weight[C,width=2/3/4]")
+        if bias is not None and bias.shape != (x.shape[2],):
+            raise ValueError("convolution bias must have shape [C]")
+        if activation not in (None, "silu", "swish"):
+            raise ValueError("unsupported convolution activation")
+        x, weight = x.contiguous(), weight.contiguous()
+        output = _Boundary.apply("fla_causal_conv1d", dict(activation="silu" if activation == "swish" else activation or "none"),
+                                 self.sink, torch.is_grad_enabled(), x, weight, bias)
+        return output, None
+
+    def te_rmsnorm(self, x, weight, eps=1e-6, zero_centered_gamma=True):
+        """Transformer Engine's RMSNorm kernel (te.pytorch.RMSNorm; also the norm half of
+        LayerNormLinear): one fused event forward, one backward. x [..., hidden] in its own
+        dtype, weight [hidden]."""
+        if not math.isfinite(eps) or eps <= 0:
+            raise ValueError("rmsnorm eps must be positive and finite")
+        if weight.shape != (x.shape[-1],):
+            raise ValueError("expected norm weight[hidden]")
+        return _Boundary.apply("te_rmsnorm", dict(eps=str(float(eps)), zero_centered_gamma=str(bool(zero_centered_gamma)).lower()),
+                               self.sink, torch.is_grad_enabled(), x.contiguous(), weight)
+
     def causal_conv1d_fn(self, x, weight, bias=None, seq_idx=None, initial_states=None,
                          return_final_states=False, final_states_out=None, activation=None):
         if seq_idx is not None or initial_states is not None or return_final_states or final_states_out is not None:
@@ -184,6 +216,7 @@ def install_simulation_kernels(sink=None):
         "fla.modules.l2norm": dict(l2norm=_ADAPTERS.l2norm),
         "fla.ops.gated_delta_rule": dict(chunk_gated_delta_rule=_ADAPTERS.chunk_gated_delta_rule),
         "causal_conv1d": dict(causal_conv1d_fn=_ADAPTERS.causal_conv1d_fn),
+        "fla.modules.convolution": dict(causal_conv1d=_ADAPTERS.fla_causal_conv1d),
     }
     for path, names in exports.items():
         parts = path.split(".")

@@ -56,6 +56,7 @@ def check_runtime(replay=None):
         from qwen_hybrid_kernels import install_simulation_kernels
         install_simulation_kernels()
     from causal_conv1d import causal_conv1d_fn
+    from fla.modules.convolution import causal_conv1d as fla_causal_conv1d
     from fla.modules.l2norm import l2norm
     from fla.ops.gated_delta_rule import chunk_gated_delta_rule
     from megatron.core.ssm.gated_delta_net import GatedDeltaNet, GatedDeltaNetSubmodules
@@ -63,6 +64,7 @@ def check_runtime(replay=None):
     from megatron.core.models.gpt.gpt_model import GPTModel
     checks = (
         (causal_conv1d_fn, ("x", "weight", "bias", "activation")),
+        (fla_causal_conv1d, ("x", "weight", "bias", "activation", "cu_seqlens")),
         (l2norm, ("x",)),
         (chunk_gated_delta_rule, ("q", "k", "v", "g", "beta")),
         (GatedDeltaNet, ("config", "submodules", "pg_collection")),

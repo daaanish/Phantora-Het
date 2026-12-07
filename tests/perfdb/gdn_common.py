@@ -39,17 +39,19 @@ def canonical_key(raw):
         raise ValueError("invalid fused direction/grad flag")
     options = {"l2norm": {"eps", "output_dtype"}, "causal_conv1d": {"activation"},
                "chunk_gated_delta_rule": {"scale", "use_qk_l2norm_in_kernel"},
-               "te_cross_entropy": set()}
+               "te_cross_entropy": set(),
+               "fla_causal_conv1d": {"activation"}, "te_rmsnorm": {"eps", "zero_centered_gamma"}}
     if key["op"] not in options or set(key["options"]) != options[key["op"]] or any(type(v) is not str for v in key["options"].values()):
         raise ValueError("unsupported fused options")
     for name in ("eps", "scale"):
         if name in key["options"]:
             key["options"][name] = "f64:" + struct.pack(">d", option_float(key["options"][name])).hex()
-    count = {"l2norm": 1, "causal_conv1d": 3, "chunk_gated_delta_rule": 5, "te_cross_entropy": 1}[key["op"]]
+    count = {"l2norm": 1, "causal_conv1d": 3, "chunk_gated_delta_rule": 5, "te_cross_entropy": 1,
+             "fla_causal_conv1d": 3, "te_rmsnorm": 2}[key["op"]]
     if not isinstance(key["inputs"], list) or len(key["inputs"]) != count:
         raise ValueError("invalid input arity")
     for index, tensor in enumerate(key["inputs"]):
-        if tensor is None and key["op"] == "causal_conv1d" and index == 2:
+        if tensor is None and key["op"] in ("causal_conv1d", "fla_causal_conv1d") and index == 2:
             continue
         validate_tensor(tensor)
     x = key["inputs"][0]
@@ -63,6 +65,19 @@ def canonical_key(raw):
         if len(x["shape"]) != 3:
             raise ValueError("invalid cross-entropy logits shape")
         output_shape, output_dtype = x["shape"][:2], "float32"
+    elif key["op"] == "fla_causal_conv1d":
+        # flash-linear-attention's Triton convolution: x [batch, seq, channels]
+        weight, bias = key["inputs"][1:]
+        if len(x["shape"]) != 3 or len(weight["shape"]) != 2 or weight["shape"][0] != x["shape"][2] or weight["shape"][1] not in (2, 3, 4):
+            raise ValueError("invalid convolution shape")
+        if bias is not None and bias["shape"] != [x["shape"][2]]:
+            raise ValueError("invalid convolution bias")
+        if key["options"]["activation"] not in ("none", "silu"):
+            raise ValueError("invalid convolution activation")
+    elif key["op"] == "te_rmsnorm":
+        # Transformer Engine RMSNorm: x [..., hidden], weight [hidden]
+        if key["inputs"][1]["shape"] != [x["shape"][-1]] or key["options"]["zero_centered_gamma"] not in ("true", "false"):
+            raise ValueError("invalid norm shape/options")
     elif key["op"] == "causal_conv1d":
         weight, bias = key["inputs"][1:]
         if len(x["shape"]) != 3 or len(weight["shape"]) != 2 or weight["shape"][0] != x["shape"][1] or weight["shape"][1] not in (2, 3, 4):

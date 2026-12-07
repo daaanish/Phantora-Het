@@ -78,6 +78,40 @@ class KernelAdapterTests(unittest.TestCase):
             self.assertEqual(tensor.grad.shape, tensor.shape)
         self.assertEqual(self.events[0]["options"]["activation"], "silu")
 
+    def test_fla_convolution_takes_batch_seq_channels_and_copies_strided_input(self):
+        base = torch.empty(2, 9, 10)
+        x = base[..., :4].requires_grad_()   # a last-dimension slice, as Megatron's GDN passes
+        self.assertFalse(x.is_contiguous())
+        weight = torch.empty(4, 3, requires_grad=True)
+        output, state = self.adapters.fla_causal_conv1d(x=x, weight=weight, bias=None, activation="swish",
+                                                        initial_state=None, output_final_state=False, cu_seqlens=None)
+        self.assertIsNone(state)
+        self.assertEqual(tuple(output.shape), (2, 9, 4))
+        output.sum().backward()
+        self.assertEqual(weight.grad.shape, weight.shape)
+        forward = self.events[0]
+        self.assertEqual((forward["op"], forward["options"]), ("fla_causal_conv1d", {"activation": "silu"}))
+        self.assertEqual(forward["inputs"][0]["strides"], [36, 4, 1])   # contiguous copy, not the slice
+        self.assertIsNone(forward["inputs"][2])
+        with self.assertRaises(ValueError):
+            self.adapters.fla_causal_conv1d(x=torch.empty(2, 4, 9), weight=weight)   # channels must be last
+        with self.assertRaises(ValueError):
+            self.adapters.fla_causal_conv1d(x=x, weight=weight, cu_seqlens=torch.empty(2))
+
+    def test_te_rmsnorm_one_event_per_direction_with_weight_gradient(self):
+        x = torch.empty(5, 1, 8, dtype=torch.bfloat16, requires_grad=True)
+        weight = torch.empty(8, dtype=torch.bfloat16, requires_grad=True)
+        output = self.adapters.te_rmsnorm(x, weight, 1e-6, zero_centered_gamma=True)
+        self.assertEqual((output.shape, output.dtype), (x.shape, torch.bfloat16))
+        output.float().sum().backward()
+        self.assertEqual(x.grad.shape, x.shape)
+        self.assertEqual(weight.grad.shape, weight.shape)
+        self.assertEqual([(e["op"], e["direction"]) for e in self.events],
+                         [("te_rmsnorm", "forward"), ("te_rmsnorm", "backward")])
+        self.assertEqual(self.events[0]["options"], {"eps": "1e-06", "zero_centered_gamma": "true"})
+        with self.assertRaises(ValueError):
+            self.adapters.te_rmsnorm(x, torch.empty(4))
+
     def test_chunk_keeps_all_five_gradients_and_fused_norm_option(self):
         inputs = [torch.empty(shape, dtype=torch.float32 if i == 3 else torch.bfloat16, requires_grad=True) for i, shape in enumerate((
             (2, 8, 2, 4), (2, 8, 2, 4), (2, 8, 4, 6), (2, 8, 4), (2, 8, 4),
@@ -152,6 +186,8 @@ class KernelAdapterTests(unittest.TestCase):
             self.assertIs(captured.causal_conv1d_fn.__self__, adapters)
             self.assertTrue(captured.HAVE_FLA)
             self.assertIs(sys.modules["fla.modules.l2norm"].l2norm.__self__, adapters)
+            import fla.modules.convolution as convolution   # what the GDN forward backport does
+            self.assertIs(convolution.causal_conv1d.__self__, adapters)
             self.assertTrue(hasattr(existing, "unrelated"))
         with patch.dict(os.environ):
             os.environ.pop("PHANTORA", None)

@@ -68,8 +68,8 @@ class HybridRunnerTests(unittest.TestCase):
 
     def test_region_manifest_counts_all_iterations_and_excludes_initialization(self):
         config = HybridConfig(pipeline_parallel_size=2, world_size=2)
-        self.assertEqual(expected_events(config, 0, 4)["l2norm/backward"], 128)
-        self.assertEqual(expected_events(config, 1, 4)["causal_conv1d/forward"], 32)
+        self.assertEqual(expected_events(config, 0, 4)["l2norm/backward"], 64)
+        self.assertEqual(expected_events(config, 1, 4)["fla_causal_conv1d/forward"], 32)
         events = []
         with patch.dict(os.environ, PHANTORA_RUN_ID="run"):
             region = TrainingRegion(0, 2, expected_events(config, 0, 4), sink=events.append)

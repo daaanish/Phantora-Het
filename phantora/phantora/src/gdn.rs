@@ -62,6 +62,10 @@ impl GdnKey {
             "chunk_gated_delta_rule" => &["scale", "use_qk_l2norm_in_kernel"],
             // Transformer Engine fused cross-entropy (Triton): logits in, per-token loss out.
             "te_cross_entropy" => &[],
+            // flash-linear-attention's Triton causal convolution: x [batch, seq, channels].
+            "fla_causal_conv1d" => &["activation"],
+            // Transformer Engine RMSNorm: x [..., hidden], weight [hidden].
+            "te_rmsnorm" => &["eps", "zero_centered_gamma"],
             _ => return Err("unknown fused boundary".into()),
         };
         if key.options.len() != required.len() || required.iter().any(|name| !key.options.contains_key(*name)) {
@@ -77,8 +81,11 @@ impl GdnKey {
                 *text = format!("f64:{:016x}", number.to_bits());
             }
         }
-        let count = match key.op.as_str() { "l2norm" | "te_cross_entropy" => 1, "causal_conv1d" => 3, _ => 5 };
-        if key.inputs.len() != count || key.inputs.iter().enumerate().any(|(i, t)| t.is_none() && !(key.op == "causal_conv1d" && i == 2)) {
+        let count = match key.op.as_str() {
+            "l2norm" | "te_cross_entropy" => 1, "te_rmsnorm" => 2, "causal_conv1d" | "fla_causal_conv1d" => 3, _ => 5,
+        };
+        let conv = matches!(key.op.as_str(), "causal_conv1d" | "fla_causal_conv1d");
+        if key.inputs.len() != count || key.inputs.iter().enumerate().any(|(i, t)| t.is_none() && !(conv && i == 2)) {
             return Err("invalid fused input arity".into());
         }
         let x = key.inputs[0].as_ref().ok_or("missing fused input")?;
@@ -98,6 +105,26 @@ impl GdnKey {
                 }
                 if let Some(b) = &key.inputs[2] {
                     if b.shape != vec![x.shape[1]] { return Err("invalid convolution bias".into()); }
+                }
+                x.shape.clone()
+            }
+            "fla_causal_conv1d" => {
+                let w = key.inputs[1].as_ref().ok_or("missing convolution weight")?;
+                if x.shape.len() != 3 || w.shape.len() != 2 || w.shape[0] != x.shape[2]
+                    || !matches!(w.shape[1], 2 | 3 | 4)
+                    || !matches!(key.options["activation"].as_str(), "none" | "silu") {
+                    return Err("invalid convolution shape/options".into());
+                }
+                if let Some(b) = &key.inputs[2] {
+                    if b.shape != vec![x.shape[2]] { return Err("invalid convolution bias".into()); }
+                }
+                x.shape.clone()
+            }
+            "te_rmsnorm" => {
+                let w = key.inputs[1].as_ref().ok_or("missing norm weight")?;
+                if w.shape != vec![*x.shape.last().ok_or("missing norm input shape")?]
+                    || !matches!(key.options["zero_centered_gamma"].as_str(), "true" | "false") {
+                    return Err("invalid norm shape/options".into());
                 }
                 x.shape.clone()
             }
@@ -246,6 +273,23 @@ mod tests {
         alternative["options"]["eps"] = Value::String("0.000001".into());
         assert_eq!(GdnKey::parse(&values[0].to_string()).unwrap(), GdnKey::parse(&alternative.to_string()).unwrap());
         assert_ne!(GdnKey::parse(&values[0].to_string()).unwrap(), GdnKey::parse(&values[1].to_string()).unwrap());
+    }
+
+    #[test]
+    fn fla_convolution_and_te_rmsnorm_keys_parse() {
+        let tensor = |shape: &str, strides: &str, grad: bool| format!(
+            r#"{{"shape":{shape},"strides":{strides},"dtype":"bfloat16","requires_grad":{grad}}}"#);
+        let conv = format!(r#"{{"version":1,"op":"fla_causal_conv1d","direction":"forward","inputs":[{},{},null],"grad_enabled":true,"grad_output":null,"options":{{"activation":"silu"}}}}"#,
+            tensor("[1,16,6]", "[96,6,1]", true), tensor("[6,4]", "[4,1]", true));
+        assert!(GdnKey::parse(&conv).is_ok());
+        // channels are the last dimension: a [batch, channels, seq] input must be rejected
+        assert!(GdnKey::parse(&conv.replace("[1,16,6]", "[1,6,16]").replace("[96,6,1]", "[96,16,1]")).is_err());
+        let norm = format!(r#"{{"version":1,"op":"te_rmsnorm","direction":"backward","inputs":[{},{}],"grad_enabled":true,"grad_output":{},"options":{{"eps":"1e-06","zero_centered_gamma":"true"}}}}"#,
+            tensor("[16,1,8]", "[8,8,1]", true), tensor("[8]", "[1]", true), tensor("[16,1,8]", "[8,8,1]", false));
+        let key = GdnKey::parse(&norm).unwrap();
+        assert!(key.options["eps"].starts_with("f64:"));
+        assert!(GdnKey::parse(&norm.replace(r#"{"shape":[8],"strides":[1]"#, r#"{"shape":[4],"strides":[1]"#)).is_err());
+        assert!(GdnKey::parse(&norm.replace(r#""zero_centered_gamma":"true""#, r#""zero_centered_gamma":"yes""#)).is_err());
     }
 
     #[test]

@@ -59,7 +59,7 @@ impl Coverage {
             || plan.expected.keys().copied().collect::<Vec<_>>() != (0..plan.expected_world).collect::<Vec<_>>() {
             return Err("invalid coverage rank manifest".into());
         }
-        let names: Vec<_> = ["causal_conv1d", "l2norm", "chunk_gated_delta_rule"].iter()
+        let names: Vec<_> = ["fla_causal_conv1d", "l2norm", "chunk_gated_delta_rule"].iter()
             .flat_map(|op| [format!("{op}/forward"), format!("{op}/backward")]).collect();
         for counts in plan.expected.values() {
             if counts.len() != 6 || names.iter().any(|name| !counts.contains_key(name)) {
@@ -216,7 +216,7 @@ mod tests {
     use serde_json::Value;
 
     fn coverage(world: u32) -> Coverage {
-        let counts: BTreeMap<_, _> = ["causal_conv1d", "l2norm", "chunk_gated_delta_rule"].iter()
+        let counts: BTreeMap<_, _> = ["fla_causal_conv1d", "l2norm", "chunk_gated_delta_rule"].iter()
             .flat_map(|op| [format!("{op}/forward"), format!("{op}/backward")]).map(|name| (name, 0)).collect();
         Coverage::new(Plan { run_id: "test".into(), expected_world: world,
             expected: (0..world).map(|rank| (rank, counts.clone())).collect() }, PathBuf::new(), "strict".into()).unwrap()

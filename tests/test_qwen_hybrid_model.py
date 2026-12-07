@@ -64,47 +64,34 @@ class HybridModelTests(unittest.TestCase):
         layers[0].layer_number = 99
         with self.assertRaises(RuntimeError): validate_hybrid_structure(model, workload, 0)
 
-    def test_norm_equations_and_gradients(self):
+    def test_norms_are_one_transformer_engine_kernel_event_per_direction(self):
+        # The norm is Transformer Engine's RMSNorm kernel (zero-centered scale, activation dtype);
+        # its numerics are the kernel's and are not re-derived here. Under Phantora each norm is
+        # one fused event forward and one backward. Until 2026-12-06 the norms were an FP32
+        # elementwise chain and GDNOutputRMSNorm was scale-one.
+        import qwen_hybrid_kernels as kernels
+        events = []
         config = SimpleNamespace(params_dtype=torch.bfloat16, sequence_parallel=False, use_cpu_initialization=True)
-        for cls, centered in ((QwenRMSNorm, True), (GDNOutputRMSNorm, False)):
-            norm = cls(config, 8)
-            x = torch.randn(2, 3, 8, dtype=torch.bfloat16, requires_grad=True)
-            with torch.no_grad():
-                norm.weight.copy_(torch.linspace(-0.5, 0.5, 8))
-            value = x.float()
-            reference = value / torch.sqrt(value.square().mean(-1, keepdim=True) + 1e-6)
-            reference = (reference * (norm.weight.float() + 1)).to(x.dtype) if centered else norm.weight * reference.to(x.dtype)
-            actual = norm(x)
-            self.assertEqual(actual.dtype, torch.bfloat16)
-            self.assertTrue(torch.equal(actual, reference))
-            actual.square().sum().backward()
-            self.assertIsNotNone(x.grad)
-            self.assertIsNotNone(norm.weight.grad)
+        with patch.dict(os.environ, PHANTORA="1"), \
+                patch.object(kernels, "_ADAPTERS", kernels.KernelAdapters(lambda key, device: events.append(key))):
+            for cls in (QwenRMSNorm, GDNOutputRMSNorm):
+                events.clear()
+                norm = cls(config, 8)
+                self.assertEqual(float(norm.weight.abs().sum()), 0.0)   # zero-centered: scale is 1 + weight
+                x = torch.empty(3, 1, 8, dtype=torch.bfloat16, requires_grad=True)
+                actual = norm(x)
+                self.assertEqual((actual.shape, actual.dtype), (x.shape, torch.bfloat16))
+                actual.float().sum().backward()
+                self.assertIsNotNone(norm.weight.grad)
+                self.assertEqual([(e["op"], e["direction"], e["options"]["zero_centered_gamma"]) for e in events],
+                                 [("te_rmsnorm", "forward", "true"), ("te_rmsnorm", "backward", "true")])
 
-    def test_gdn_norm_bfloat16_rounding_matches_cast_before_scale(self):
+    def test_real_norm_needs_transformer_engine(self):
         config = SimpleNamespace(params_dtype=torch.bfloat16, sequence_parallel=False, use_cpu_initialization=True)
-        norm = GDNOutputRMSNorm(config, 32)
-        x = torch.linspace(0.1, 2.7, 32, dtype=torch.bfloat16).view(1, 32)
-        with torch.no_grad():
-            norm.weight.copy_(torch.linspace(0.3, 1.7, 32))
-        value = x.float() * torch.rsqrt(x.float().square().mean(-1, keepdim=True) + 1e-6)
-        expected = norm.weight * value.to(x.dtype)
-        late_cast = (norm.weight.float() * value).to(x.dtype)
-        self.assertFalse(torch.equal(expected, late_cast))
-        self.assertTrue(torch.equal(norm(x), expected))
-
-    def test_shared_output_norm_gradient_is_sum_of_head_shards(self):
-        config = SimpleNamespace(params_dtype=torch.float32, sequence_parallel=False, use_cpu_initialization=True)
-        x = torch.randn(2, 8, 16)
-        gate = torch.randn_like(x)
-        full = GDNOutputRMSNorm(config, 16)
-        (full(x) * torch.nn.functional.silu(gate)).square().sum().backward()
-        grads = []
-        for xs, gs in zip(x.chunk(2, dim=1), gate.chunk(2, dim=1)):
-            shard = GDNOutputRMSNorm(config, 16)
-            (shard(xs) * torch.nn.functional.silu(gs)).square().sum().backward()
-            grads.append(shard.weight.grad)
-        torch.testing.assert_close(full.weight.grad, grads[0] + grads[1])
+        with patch.dict(os.environ, QH_TE_PATH="/nonexistent"):
+            os.environ.pop("PHANTORA", None)
+            with patch("qwen_hybrid_model._TE_RMSNORM", None), self.assertRaisesRegex(RuntimeError, "Transformer Engine"):
+                QwenRMSNorm(config, 8)
 
     def test_gate_replication_backport_slices_gate_like_megatron_slices_query(self):
         # 0.8B at TP 4 and TP 8: 8 heads, 2 KV groups. Megatron hands every rank the 4 query

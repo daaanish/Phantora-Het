@@ -9,7 +9,9 @@ def expected_events(workload, pp_rank, iterations):
     layers = sum(kind == "gdn" for _, kind in workload.pipeline_layers(pp_rank))
     calls = layers * workload.gradient_accumulation * iterations
     return {f"{op}/{direction}": calls * factor for op, factor in (
-        ("causal_conv1d", 1), ("l2norm", 2), ("chunk_gated_delta_rule", 1),
+        # Megatron 0.19's GDN forward (qwen_hybrid_model.install_gdn_forward_backport): FLA's
+        # convolution and one l2norm over q and k together.
+        ("fla_causal_conv1d", 1), ("l2norm", 1), ("chunk_gated_delta_rule", 1),
     ) for direction in ("forward", "backward")}
 
 
