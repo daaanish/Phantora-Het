@@ -186,8 +186,9 @@ class KernelAdapterTests(unittest.TestCase):
             self.assertIs(captured.causal_conv1d_fn.__self__, adapters)
             self.assertTrue(captured.HAVE_FLA)
             self.assertIs(sys.modules["fla.modules.l2norm"].l2norm.__self__, adapters)
-            import fla.modules.convolution as convolution   # what the GDN forward backport does
-            self.assertIs(convolution.causal_conv1d.__self__, adapters)
+            # the module the GDN forward backport imports its convolution from
+            self.assertIs(sys.modules["fla.modules.convolution"].causal_conv1d.__self__, adapters)
+            self.assertIs(sys.modules["fla.modules"].convolution, sys.modules["fla.modules.convolution"])
             self.assertTrue(hasattr(existing, "unrelated"))
         with patch.dict(os.environ):
             os.environ.pop("PHANTORA", None)
