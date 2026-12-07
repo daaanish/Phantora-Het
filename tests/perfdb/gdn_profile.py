@@ -60,29 +60,21 @@ def te_rmsnorm_kernel(x, weight, eps, zero_centered_gamma):
     qwen_hybrid_model.load_te_rmsnorm). Module construction is outside the timed call."""
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     try:
-        from qwen_hybrid_model import load_te_rmsnorm
+        from qwen_hybrid_model import _TransformerEngineVisible, load_te_rmsnorm
     finally:
         sys.path.pop(0)
-    module = load_te_rmsnorm()(x.shape[-1], eps=eps, sequence_parallel=False, zero_centered_gamma=zero_centered_gamma,
-                               params_dtype=weight.dtype, device=x.device)
+    cls = load_te_rmsnorm()
+    with _TransformerEngineVisible():
+        module = cls(x.shape[-1], eps=eps, sequence_parallel=False, zero_centered_gamma=zero_centered_gamma,
+                     params_dtype=weight.dtype, device=x.device)
     module.weight = weight if isinstance(weight, type(module.weight)) else type(module.weight)(weight)
-    return module
 
+    def call(value):
+        with _TransformerEngineVisible():   # as QwenRMSNorm.forward calls it
+            return module(value)
 
-def load_te_cross_entropy():
-    """Transformer Engine's fused cross-entropy from the vendored source (tests/third_party/
-    te_cross_entropy, version 2.9.0), without leaving a `transformer_engine` package importable.
-    Timed on one GPU with no process group; the TP all-gather of per-row statistics is
-    simulated separately."""
-    vendored = str(Path(__file__).resolve().parents[1] / "third_party" / "te_cross_entropy")
-    sys.path.insert(0, vendored)
-    try:
-        from transformer_engine.pytorch.cross_entropy import parallel_cross_entropy
-    finally:
-        sys.path.remove(vendored)
-        for name in [n for n in sys.modules if n == "transformer_engine" or n.startswith("transformer_engine.")]:
-            del sys.modules[name]
-    return parallel_cross_entropy
+    call.weight = module.weight
+    return call
 
 
 def allocate_strided(info, name, torch_api=None, device="cuda"):
