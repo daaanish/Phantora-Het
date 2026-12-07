@@ -7,6 +7,31 @@ time as possible.
 Status (2026-12-05): steps 1 to 4 are done and the pod script passes a dry run on gpu01.
 Nothing has run on an A100 yet. Details under "State" at the end.
 
+## Second session: what changed on 2026-12-07 (read before profiling again)
+
+The first database (`db-a100-sxm4-80gb-20261207`) was profiled for the old harness model. Since
+commit `d1e6a6e` the model follows ult-trainer's layers (Transformer Engine norms, Megatron 0.19
+GDN forward) and the comparison runs use `--te-ce --lazy-nccl-init --ult-loop`. Those runs ask
+for keys the database does not have: per plan 12 to 18 fused keys (`te_rmsnorm`,
+`fla_causal_conv1d`, joint `l2norm`) and 84 to 140 compute keys (FP32 gradient accumulation and
+changed shapes). Until they are profiled, A100 replays are lower bounds
+(`results/qwen35_a100_plans/README.md`).
+
+For the second session, in this order:
+
+1. Discovery for every plan with the three flags against the existing A100 database (step 1
+   below, `--base-db` the A100 database rather than an empty one), then `union_keys.py`: only the
+   keys still missing are profiled. The 16 `a100lay-*` runs already list them for the eight
+   measured plans (`replay/perfdb.missing/`); the estimate-only plans still need discovery.
+2. `gpu01/setup_te.sh <torch-dir>` once per environment. `make_bundle.sh` now copies
+   `$PH_ENV/te-deps` into the bundle and `profile_on_pod.sh` links it to `/qh-te`. The extension
+   in `te-deps` was compiled against the gpu01 torch build; the sm_80 build has the same source
+   and headers, but this pairing has not been run yet.
+3. Dry run of the whole key list on gpu01 with the stock CUDA image before renting anything.
+4. On the pod: profile into a new database, then merge its rows with the first database on gpu01.
+
+Not yet exercised: the bundle with `te-deps`, and Transformer Engine on an A100.
+
 ## How the work is split
 
 Simulation never touches a real GPU, so only the `profile` stage needs the A100.

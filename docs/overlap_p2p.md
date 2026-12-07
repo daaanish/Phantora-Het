@@ -133,6 +133,24 @@ Expected limits of the simulated overlap (from the code, not measured): no per-o
 no contention between communication and compute, single-host transfers at a fixed loopback rate,
 and every send waits for its matching receive.
 
+## Eager NCCL init serialises a rank's P2P: use `--lazy-nccl-init` (2026-12-06)
+
+`test_megatron.py` initialises `torch.distributed` with `device_id`, which is PyTorch's eager-init
+mode: unbatched send/receive on a group reuse the group communicator and its single stream, so
+all of a rank's world-group P2P runs in posting order. Megatron and Megatron-Bridge initialise
+without `device_id` and get one two-rank communicator and stream per pair of ranks. On a middle
+pipeline stage with overlap on, eager mode makes the activation send to the next stage wait for
+the early-posted receive from the previous stage. On the A100 nodes5 plan (Qwen3.5-0.8B, 24
+layers, MTP 1, context 131,072, stage TP 4,8,8 with 5/12/7 layers, DP 2, 16 microbatches) that
+cost 390 ms per microbatch and made overlap 4.9 s slower than blocking; with
+`run.sh --lazy-nccl-init` (`test_megatron.py --lazy_nccl_init`) overlap is 24.60 s against
+24.73 s blocking. PP 2 and blocking runs do not change. Details and all runs:
+`results/qwen35_a100_plans/README.md`. `tests/tools/p2p_timeline.py REPLAY_DIR --ranks ... --list`
+prints the per-rank compute/idle/P2P timeline that showed it.
+
+Use `--lazy-nccl-init` for any comparison against Zhuocong's runs or predictor with PP >= 3 and
+unbatched P2P. Not yet checked on real GPUs.
+
 ## Still to do
 
 - Explain why Phantora's overlap saving on the TP 2,1,2 configuration (-10.3 ms) is 3.8 times

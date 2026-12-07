@@ -33,6 +33,30 @@ process group; the TP all-gather between its two kernels is simulated separately
 stand-in. Its rows share the provenance record above, which has no field for the Transformer
 Engine version. Coverage counts it per rank but no expected count is planned for it.
 
+Two more operations were added on 2026-12-07, when the harness model was aligned with
+ult-trainer's layers (`docs/harness_vs_ult_trainer_audit.md`):
+
+- `fla_causal_conv1d`: flash-linear-attention's Triton `causal_conv1d`
+  (`fla.modules.convolution`), the convolution Megatron 0.19's GDN calls. Inputs `x`
+  `[batch, seq, channels]`, `weight` `[channels, width]`, optional `bias`; option `activation`
+  (`none` or `silu`); output shaped like `x`. Channels are the last dimension, unlike
+  `causal_conv1d` (`[batch, channels, seq]`), which stays in the schema for old databases and is
+  no longer emitted. FLA's input guard copies a non-contiguous input; the stand-in issues that
+  copy for real, so the key always describes a contiguous input.
+- `te_rmsnorm`: Transformer Engine's RMSNorm kernel (`te.pytorch.RMSNorm`, also the norm half of
+  `LayerNormLinear`). Inputs `x` `[..., hidden]` and `weight` `[hidden]`; options `eps` and
+  `zero_centered_gamma`; output shaped and typed like `x`. The profiler builds the module as
+  Megatron's `TENorm` does. Its backward cannot be replayed on a saved graph (Transformer Engine
+  frees the state after one pass), so the backward key is timed as forward plus backward on a
+  fresh graph minus the forward alone. Needs `QH_TE_PATH` (`gpu01/setup_te.sh`).
+
+Expected counts per GDN layer per microbatch are now `fla_causal_conv1d` 1, `l2norm` 1 (one call
+over query and key together; it was 2), `chunk_gated_delta_rule` 1, each forward and backward
+(`tests/qwen_hybrid_control.py`, `phantora/src/coverage.rs`). `te_rmsnorm`, like
+`te_cross_entropy`, is counted but has no planned expected count. The provenance record still
+has no field for the Transformer Engine or cuDNN version; they are in
+`$PH_ENV/te-deps/VERSIONS.txt`.
+
 Missing timings have no synthetic estimate. Discovery charges zero, marks results
 INVALID, and writes `<db>.missing/gdn.missing.csv` with columns `key,status` and
 status `missing`, plus `gdn.status.json`. With no DB configured the directory is

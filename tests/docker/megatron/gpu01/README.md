@@ -91,6 +91,32 @@ tests/docker/megatron/gpu01/run.sh <name> --preset 0.8b --seq 8192 --base-db <db
   turns batched P2P off, so on the `--tp` path "on vs off" changes batching as well; on the
   `--stage-tp` path only overlap changes. Do not combine with `--phases` for timed runs.
   `config.json` records `overlap_p2p_comm` and `batch_p2p_comm`. See `docs/overlap_p2p.md`.
+- `--lazy-nccl-init` (added 2026-12-06, `e4d00fb`; default off): initialise `torch.distributed`
+  without `device_id`, as Megatron and Megatron-Bridge do. With `device_id` (the default here,
+  inherited from upstream Phantora) PyTorch's NCCL backend is in eager-init mode and all of a
+  rank's unbatched world-group send/receive share one communicator and one stream, so they run
+  in posting order. Without it each pair of ranks has its own two-rank communicator and stream.
+  It matters for unbatched pipeline P2P (`--stage-tp`, `--overlap-p2p`) at `--pp` >= 3, where a
+  middle stage talks to two neighbours: eager init made overlap 4.9 s slower than blocking on
+  the A100 nodes5 plan. PP 2 and batched P2P are unchanged. Use it for every comparison with
+  Zhuocong's measurements or predictor. `config.json` records `lazy_nccl_init`. Applies to the
+  real stage too (not yet run there). See `docs/overlap_p2p.md`,
+  `results/qwen35_a100_plans/README.md`.
+- Transformer Engine (needed since 2026-12-07 by the `profile` and every real stage): the
+  hybrid model's norms are its RMSNorm kernel. One-time `setup_te.sh <torch-dir>` builds
+  Transformer Engine 2.9.0 against the patched torch into `$PH_ENV/te-deps` (1.7 GB, with
+  cuDNN 9.10.2.21); `run.sh` binds it at `/qh-te` and stops if it is missing. The simulated
+  stages do not need it. `tests/qwen_hybrid_model.py load_te_rmsnorm` explains how it is kept
+  from changing Megatron's other code paths.
+- `--ult-loop` (added 2026-12-06, `26343a7`; default off): ult-trainer's training loop.
+  Replicated Adam with an FP32 gradient all-reduce over DP (no distributed optimizer, no
+  parameter all-gather), DP reduce overlapped with the last backward on the first pipeline stage
+  only, one on-device batch reused with only the fields a stage needs, a barrier before each
+  step, no GDN `out_norm` TP all-reduce. **The reported step time then stops before the
+  optimizer step** (`Rank N Time`, `durations`; `Rank N TimeWithOptimizer` and
+  `durations_with_optimizer` include it), so it is not comparable with runs without the flag.
+  `config.json` records `ult_loop`. Works for the real stage too (not yet run there).
+  `docs/harness_vs_ult_trainer_audit.md`.
 - Loss implementation (added 2026-11-30; default unchanged: Megatron's unfused
   vocabulary-parallel cross-entropy, as in every earlier run):
   - `--te-ce`: Transformer Engine's fused cross-entropy, the loss ult-trainer trains with and
@@ -221,6 +247,7 @@ add a column or row when the method changes.
 | `clocks.py` | summary of a `clocks.csv` GPU clock/power log |
 | `phases.py` | phase timers from `HYBRID_PHASES` lines (phase passes) |
 | `events_agg.py` | debug simulator log to per-event table |
+| `../../../tools/p2p_timeline.py` | per-rank compute busy / idle gaps / pipeline P2P flows from a debug replay's `events.jsonl.gz`: `p2p_timeline.py <run>/replay --ranks 0,8,24 --list` |
 | `verify_torch.py` | checks the container uses the build's torch |
 | `reprofile_sessions.sh`, `reprofile_compare.py` | re-time every key earlier profile sessions measured, with an old and the current `bench.py`, and flag sessions with short captures (A15) |
 | `netconfig.toml` | gpu01 network calibration (271.916 Gbit/s loopback) |

@@ -1,7 +1,7 @@
 # Qwen hybrid training simulation: plan and evidence
 
-Last updated: 2026-11-30 (America/Indiana/Indianapolis); overlapped P2P port and the
-predictor-gap study (loss implementation) added below. Latest numbered result: QH-07af,
+Last updated: 2026-12-06 (America/Indiana/Indianapolis); A100 plan comparison and the lazy NCCL
+init fix for overlapped P2P added below (2026-11-30: overlapped P2P port, predictor-gap study). Latest numbered result: QH-07af,
 2026-11-23; work since then is recorded by date in the decision log and in the results folders.
 
 ## Objective and current position
@@ -65,6 +65,15 @@ Since QH-07af (2026-11-28 to 2026-11-30, details in the decision log):
   `results/qwen35_fused_cross_entropy/`.
 - **Two loss implementations now exist.** Every row in the table above and every earlier result
   used the unfused loss. `--te-ce` is opt-in; which one is the default workload is undecided.
+- 2026-12-06, A100 plans (context 131,072, RunPod A100 database, Zhuocong's Hyperstack
+  measurements): `results/qwen35_a100_plans/`. Blocking P2P: 5.8% mean error with inter-node
+  transfers free, 9.9% with an 8 x 1.97 GB/s node link (planners 9.4%).
+- 2026-12-06, overlapped P2P was slower than blocking on the PP 3 plan (nodes5). Cause: the
+  harness initialised NCCL eagerly (`device_id`), which puts all of a rank's unbatched P2P on one
+  stream; Megatron initialises lazily (one stream per rank pair). `--lazy-nccl-init` (`e4d00fb`)
+  fixes it: 29.66 -> 24.60 s, +2.1% vs measured. **Use `--lazy-nccl-init` for comparisons with
+  Zhuocong's runs.** The overlap schedule port itself is faithful. Still open: PP 2 overlap
+  points are 16-19% high, which is not a P2P scheduling error (decision log).
 - Measured, not yet fixed: the unfused loss's `sub_` and `max` over the logits are not charged
   (129.5 ms per step real at 24 layers TP 2 context 8,192, 4.9% of the step).
 
@@ -946,6 +955,69 @@ and strict replay are still pending. Current position: "Status as of 2026-11-23"
   included five user-edited result READMEs that were uncommitted at the time, plus two
   `.DS_Store` files (removed in `faa71ca`). The user chose to leave the edits in place. Files
   are staged by name from now on.
+- 2026-12-06: Overlapped P2P slower than blocking on A100 nodes5 (Qwen3.5-0.8B, 24 layers,
+  MTP 1, context 131,072, stage TP 4,8,8 with 5/12/7 layers, DP 2, 16 microbatches, 40 GPUs):
+  24.77 s blocking, 29.66 s overlapped, measured 27.96 and 24.08 s. Checked first that the port
+  is not stale: Megatron-Bridge has one overlap commit (`c8678653`) and nothing later touches the
+  schedule or the P2P communicator. The two runs differed only in `--overlap_p2p` (same cluster
+  file, DB hashes, missing keys). Event timelines (`tests/tools/p2p_timeline.py`, runs
+  `20261206-214511-a100dbg-{b,o}-n5-fast-ev-b82e2e28`): compute per rank identical in both modes;
+  in overlap every stage-1 rank idles about 390 ms per microbatch until the next activation
+  arrives from stage 0, and only then does its already-posted send to stage 2 start. Cause:
+  `init_process_group(device_id=...)` (eager init, from upstream Phantora's `test_megatron.py`)
+  makes unbatched P2P reuse the world communicator and its single stream
+  (`ProcessGroupNCCL::pointToPoint`); Megatron-Bridge's `initialize.py` passes no `device_id`,
+  so its P2P runs on per-pair two-rank communicators. Decision: add `--lazy-nccl-init`
+  (`e4d00fb`), default off so earlier runs reproduce; use it for comparisons with his runs.
+  Result: nodes5 overlap 24.60 s (+2.1%) with inter-node free, 27.22 s (+13.0%) with the
+  8 x 1.97 GB/s link; blocking and all PP 2 points unchanged (16 reruns,
+  `gpu01:~/Phantora/a100/replays-20261207-lazy`). Not done: real-GPU lazy vs eager; the simulator
+  was not changed. Open: nodes3/nodes4 overlap remain +16 to +19% with inter-node free, where
+  there is no transfer time to hide, so that error is compute or the real cost of a blocking
+  transfer; and no launch script of his has overlap on, so the origin of the measured overlap
+  rows is to be confirmed. `results/qwen35_a100_plans/README.md`.
+- 2026-12-06: Why A100 nodes3 overlap stays +19% (context 131,072, stage TP 4,8, 8/16 layers,
+  DP 2, lazy NCCL init, inter-node free; runs `a100dig-{b,o}-n3-fast-ev-e4d00fba`). Per layer
+  type Phantora charges 20 to 37% more than Zhuocong's A100 profile on both stages (e.g. TP 8
+  GDN layer 21.9 / 35.1 ms forward / backward against 16 / 26; full-attention layer 84.7 / 206.0
+  against 64 / 168), while his profile-based overlap estimate is within 2.4% of the measurement.
+  The attention kernels fit; the excess is in norms, casts, `cat`/`contiguous`, elementwise ops
+  and `MatMul`. His recipe uses `transformer_impl = "transformer_engine"` (fused norms and
+  norm+linear); this harness uses Megatron's local spec with an FP32 `QwenRMSNorm` built from
+  elementwise ops. So the gap is a model-implementation difference like the loss was, estimated
+  at about 340 of roughly 500 ms per microbatch on stage 1 for the norms alone (estimate, not
+  measured). Blocking points matched only by cancellation (compute high, blocking transfers
+  cheap). Decision pending: add Transformer Engine norm/linear to the harness (needs new A100
+  profile keys). `results/qwen35_a100_plans/README.md`.
+- 2026-12-06: Audit of every known difference between this harness and ult-trainer's real runs
+  (`docs/harness_vs_ult_trainer_audit.md`): 11 model-layer items and 8 training-loop items.
+  Largest: fused Transformer Engine norms, a different GDN convolution kernel and layout,
+  replicated Adam with FP32 gradient all-reduce, and his step time stopping before the
+  optimizer step. Plan: align everything behind flags, collect the full key list by discovery
+  on gpu01, bound with missing keys at zero, then one A100 session.
+- 2026-12-06: `--ult-loop` (`26343a7`) implements the training-loop items (replicated Adam with
+  FP32 gradient all-reduce, first-stage-only overlapped DP reduce, fixed on-device batch, barrier
+  before the step, step time before the optimizer step). On A100 nodes3 and nodes5 (lazy init,
+  inter-node free) it moves the step by 0.02 to 0.19 s: nodes3 overlap 39.64 s (+18.6% vs
+  measured), nodes5 overlap 24.62 s (+2.2%). 48 to 56 new FP32-gradient keys are missing from
+  the A100 database and charged zero. The remaining error is in the layers.
+- 2026-12-07: Layers aligned with ult-trainer in the code, no flag (`74a9ef4`): every norm is
+  Transformer Engine's RMSNorm kernel (one fused `te_rmsnorm` event per direction in simulation)
+  and the GDN forward is Megatron 0.19's (`fla_causal_conv1d`, joint q+k `l2norm`). Coverage
+  counts changed accordingly (`fla_causal_conv1d` 1, `l2norm` 1, chunk 1 per GDN layer). With
+  the new kernels untimed (charged zero) the eight A100 points give lower bounds 10 to 31% below
+  the measurements (nodes3 overlap 29.90 s vs 33.43 measured vs 39.64 with the old layers).
+  Next: time the new keys on an A100. **Real runs are broken until Transformer Engine is
+  available under `QH_TE_PATH`**: 2.9.0 compiles against the patched torch on gpu01 with cuDNN
+  9.10.2.21 added, the extension loads, the Python import still fails in ONNX-export
+  dependencies (`gpu01:~/Phantora/env/.tmp-te-deps`). Old layers: commit `26343a7`.
+- 2026-12-07: Transformer Engine working for real runs and profiling (`setup_te.sh`,
+  `gpu01:~/Phantora/env/te-deps`, commit `d1e6a6e`). First real run with the new layers,
+  `20261207-005346-telay-24-tp2-d1e6a6e6` (24 layers, MTP 1, Transformer Engine loss, context
+  8,192, TP 2 x DP 1 x PP 1, gpu01): real 1,822.151 ms (old layers 2,148.090), Phantora
+  1,672.555 ms, -8.2% (old layers -12.0%). The real model is 15.2% faster with the new layers.
+  Real runs and the profile stage were broken between `67a7f15` and `d1e6a6e`; three profile
+  attempts failed on errors in the new profiler code before this one.
 
 ## Sources
 

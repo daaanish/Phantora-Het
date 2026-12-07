@@ -1,0 +1,338 @@
+# Phantora on A100 plans vs measured step times and planner estimates (2026-12-06)
+
+Phantora replays of Zhuocong's A100 plans from the timing database profiled on one RunPod
+A100, compared with the step times he measured on Hyperstack A100 nodes and with the planners'
+own estimates. Every run of the day, including failed and superseded ones, is in
+[`runs.csv`](runs.csv) (run directory under `gpu01:~/Phantora/runs/`, commit, layout, database,
+cluster file, rates, step time, ranks reporting, missing keys, exit code).
+
+## Conditions
+
+- Model: Qwen3.5-0.8B, preset `0.8b` (24 decoder layers, 18 GDN + 6 gated full attention), MTP 1,
+  flash attention, Transformer Engine cross-entropy, micro-batch 1. Context 131,072, global batch
+  32 (microbatches per replica = 32 / DP), 4 iterations; step = mean of iterations 2 to 4 of the
+  slowest rank, computed from the `Rank N Time` lines (`metrics.py` prints nothing when a rank's
+  `HYBRID_METRICS` line is garbled by interleaved output, which happens from about 32 ranks).
+- Timing database: `gpu01:~/Phantora/a100/db-a100-sxm4-80gb-20261207` (RunPod NVIDIA A100-SXM4-80GB,
+  see `tests/docker/megatron/a100/README.md`). Missing keys are charged zero: the 22 known
+  non-positive ones in every run, plus optimizer and a few `ConvDType` / `Mul_` / `ZerosLike` keys in
+  DP > 1 layouts (the key list was collected with every plan at DP 1). Counts per run in the CSV;
+  effect not measured, expected well under 1% (one such optimizer key times 0.43 ms).
+- Simulated memory 4,000,000 MiB: nothing here says whether a plan fits in 80 GB.
+- Measured values and estimates: Zhuocong's sheet (pasted by Danish 2026-12-06) and
+  `ult-trainer/Linus/gpu-ip/final_exps/` (`real_hardware_results/*.csv`, plan files with
+  `metrics.estimated_makespan`). Hyperstack A100-SXM4-80GB, 8 GPUs per node, September 2026.
+  Hand-entered tables, no raw logs; by his convention the optimizer step is excluded. Whether the
+  Sailor measurements used blocking P2P is not stated; blocking is assumed.
+- Node placement: each plan file's own `node_ids` (`a100/plan_cluster.py`).
+
+## Network model (the main source of error found today)
+
+Three settings were used, in this order. The first two are kept in the CSV; they are not
+predictions.
+
+1. **Single host, gpu01 loopback 271.9 Gbit/s** (`a100r-*`, before commit `709082f`): every TP
+   collective is charged at gpu01's PCIe rate. For the last stage of GPU-IP nodes3 that is about
+   1,300 ms of 3,547 ms per microbatch (per-event run `a100r-n3-4x8-8x16-dp2-events`); GPU compute
+   alone is 2,244 ms, against 1,943 ms in his A100 profile (which, per Danish, includes the TP
+   all-reduces).
+2. **Nodes with his TP 1 -> TP 1 rates, inter-node rate as one link shared by the node**
+   (`a100net-n*` with cluster `a100-nN`): intra-node 244.45 GB/s per flow, inter-node 3.36 GB/s
+   shared by all of a node's transfers. Too pessimistic: 16 transfers leave one node at once in
+   nodes3.
+3. **Bracket** (commit `b82e2e2`): intra-node 244.45 GB/s, and inter-node either equal to the
+   intra-node rate ("inter-node free", a lower bound on network cost) or a node link of
+   8 x 1.96866 GB/s (his TP 8 -> TP 8 entry read as a per-transfer rate with 8 transfers at once).
+   Whether his rates are per transfer or per boundary is not confirmed with him.
+
+GB/s is read as GiB/s (his predictor divides payloads by 1024^3). No link latency is modelled
+(his files hold 0.06 to 1.1 ms).
+
+## Plans with a measurement
+
+| Plan | GPUs | Layout (TP × decoder layers per stage) | DP | P2P | Measured s | Planner estimate s | Phantora s, inter-node free | Phantora s, 8 × 1.97 GB/s node link | Lazy NCCL init: inter-node free | Lazy NCCL init: 8 × 1.97 GB/s node link |
+|---|---:|---|---:|---|---:|---:|---:|---:|---:|---:|
+| GPU-IP nodes3 | 24 | 4×8, 8×16 | 2 | blocking | 37.22 | 34.22 (-8.1%, GPU-IP) | 39.81 (+7.0%) | 42.40 (+13.9%) | 39.81 (+7.0%) | 42.30 (+13.6%) |
+| GPU-IP nodes4 | 32 | 4×5, 4×8, 8×11 | 2 | blocking | 30.68 | 28.40 (-7.4%, GPU-IP) | 32.10 (+4.6%) | 34.42 (+12.2%) | 32.10 (+4.6%) | 34.35 (+11.9%) |
+| GPU-IP nodes5 | 40 | 4×5, 8×12, 8×7 | 2 | blocking | 27.96 | 23.20 (-17.0%, GPU-IP) | 24.77 (-11.4%) | 29.45 (+5.3%) | 24.74 (-11.5%) | 29.38 (+5.1%) |
+| Sailor nodes3 | 24 | 8×8, 8×9, 8×7 | 1 | blocking (assumed) | 47.36 | 43.81 (-7.5%, Sailor) | 46.70 (-1.4%) | 50.89 (+7.5%) | 46.70 (-1.4%) | 50.89 (+7.5%) |
+| Sailor nodes4 | 32 | 8×12, 8×12 | 2 | blocking (assumed) | 30.86 | 28.64 (-7.2%, Sailor) | 32.30 (+4.7%) | 34.44 (+11.6%) | 32.30 (+4.7%) | 34.44 (+11.6%) |
+| GPU-IP nodes3 | 24 | 4×8, 8×16 | 2 | overlap | 33.43 | 32.61 (-2.4%, GPU-IP) | 39.66 (+18.6%) | 40.05 (+19.8%) | 39.66 (+18.6%) | 40.04 (+19.8%) |
+| GPU-IP nodes4 | 32 | 8×12, 8×12 | 2 | overlap | 27.66 | 26.78 (-3.2%, GPU-IP) | 32.18 (+16.3%) | 32.54 (+17.6%) | 32.18 (+16.3%) | 32.54 (+17.6%) |
+| GPU-IP nodes5 | 40 | 4×5, 8×12, 8×7 | 2 | overlap | 24.08 | 22.29 (-7.4%, GPU-IP) | 29.66 (+23.2%) | 34.52 (+43.3%) | **24.60 (+2.1%)** | **27.22 (+13.0%)** |
+
+Percentages are relative to the measurement. Mean absolute error:
+
+| | Planner estimate | Phantora, inter-node free | Phantora, 8 × 1.97 GB/s node link | Lazy NCCL init: inter-node free | Lazy NCCL init: 8 × 1.97 GB/s node link |
+|---|---:|---:|---:|---:|---:|
+| 5 blocking points | 9.4% | 5.8% | 10.1% | 5.8% | 9.9% |
+| 3 overlap points | 4.4% | 19.4% | 26.9% | 12.3% | 16.8% |
+
+- Blocking P2P: Phantora is in the same range as the planners. The planners are below the
+  measurement on all five points; Phantora is above on most.
+- Overlapped P2P: the measured runs are 10 to 14% faster than blocking (e.g. 37.22 -> 33.43 s,
+  and 30.86 -> 27.66 s for the same 8×12, 8×12 layout). Phantora shows almost no gain
+  (39.81 -> 39.66 s, 32.30 -> 32.18 s) and is slower with overlap on nodes5 (24.77 -> 29.66 s).
+  `--overlap-p2p` also turns batched P2P off. Looked into later the same day: next section.
+
+## Overlap slower than blocking on nodes5: cause and fix (2026-12-06, late)
+
+The last two columns above are reruns at commit `e4d00fb` with `run.sh --lazy-nccl-init`; same
+plans, cluster files, perf DB and flags otherwise (`~/Phantora/a100/replays-20261207-lazy` on
+gpu01).
+
+- **Cause.** `tests/test_megatron.py` called `init_process_group(..., device_id=device)`. That
+  puts PyTorch's NCCL backend in eager-init mode, where every unbatched send/receive on the world
+  group uses the world communicator and its one stream, so a rank's pipeline transfers run
+  strictly in posting order (`ProcessGroupNCCL::pointToPoint`; PyTorch warns about exactly this).
+  Megatron and Zhuocong's Megatron-Bridge initialise without `device_id`: each pair of ranks then
+  gets its own two-rank communicator and stream. The uneven-TP communicator posts on the world
+  group, as his does.
+- **Effect.** A middle stage in overlap mode posts the receive for the next activation (from the
+  previous stage) before the send of its current activation (to the next stage). On one stream
+  the send waits for that receive. In the nodes5 events (`a100dbg-o-n5-fast-ev`,
+  `tests/tools/p2p_timeline.py`) every stage-1 rank idles about 390 ms per microbatch, and the gap
+  ends when the activation from stage 0 arrives. Compute time per rank is identical in blocking
+  and overlap (51.6 / 82.9 / 84.2 s over 4 iterations for stages 0 / 1 / 2); all of the 4.9 s per
+  step is this idle time. It needs a stage with both neighbours, so the PP 2 plans (nodes3,
+  nodes4 overlap) were never affected, and blocking mode is unchanged everywhere.
+- **Fix.** `--lazy-nccl-init` (`test_megatron.py --lazy_nccl_init`) drops `device_id`. nodes5
+  overlap: 29.66 -> 24.60 s with inter-node free, 34.52 -> 27.22 s with the 8 × 1.97 GB/s link.
+  The switch is off by default so that earlier runs stay reproducible; `config.json` and the
+  `nccl_init` column of `runs.csv` record it.
+- **Not a porting error.** The overlapped schedule is his only version (Megatron-Bridge
+  `c8678653`); nothing later in his tree touches it.
+
+What is left on the overlap points:
+
+- nodes3 and nodes4 are still 16 to 20% above the measurement. With inter-node transfers free
+  there is nothing for overlap to hide (39.81 -> 39.66 s), and with the link the simulated overlap
+  does hide most of it (the link costs blocking 2.5 s and overlap 0.4 s on nodes3). But the
+  measured gain (3.8 s on nodes3) is larger than all the transfer time Phantora has in the
+  blocking run, and Phantora with free transfers (39.81 s) is already above the blocking
+  measurement (37.22 s). So the remaining error is in compute time or in what a blocking transfer
+  really costs, not in the overlap scheduling.
+- Looked into the same night: next section.
+- His launch scripts all pass `overlap_p2p_comm=false`, and his 2026-11-27 runner refuses overlap.
+  Which commit and flags produced the measured overlap rows is not known here; to ask.
+- Real-hardware lazy-vs-eager was not run; gpu01 real runs also use `test_megatron.py`, so earlier
+  real PP >= 3 unbatched-P2P runs there were eager.
+
+## Why nodes3 overlap is still +19%: the harness model is not his model (2026-12-06, late)
+
+Runs `a100dig-{b,o}-n3-fast-ev` (`e4d00fb`, lazy NCCL init, inter-node free, event logging;
+GPU-IP nodes3: stage TP 4,8 with 8/16 layers, DP 2, 16 microbatches, 24 GPUs).
+
+Per-microbatch time on one rank, from the events, against his A100 per-layer profile
+(`gpu-ip/profiles/Qwen3.5-0.8B/131072/NVIDIA-A100-SXM4-80GB/profile.json`, micro-batch 1; 27
+entries = embedding, 24 decoder layers, MTP layer, output). "Block" is one full-attention layer
+plus the three GDN layers after it, timed from one attention kernel start to the next, so it
+includes the TP collectives in between:
+
+| | Phantora | His profile | Difference |
+|---|---:|---:|---:|
+| Stage 1 (TP 8), block forward | 150.5 ms | 112 ms (64 + 3 × 16) | +34% |
+| Stage 1 (TP 8), block backward | 311.4 ms | 246 ms (168 + 3 × 26) | +27% |
+| Stage 1 (TP 8), one full-attention layer forward / backward | 84.7 / 206.0 ms | 64 / 168 ms | +32% / +23% |
+| Stage 1 (TP 8), one GDN layer forward / backward | 21.9 / 35.1 ms | 16 / 26 ms | +37% / +35% |
+| Stage 0 (TP 4), block forward | 227.7 ms | 167 ms (107 + 3 × 20) | +36% |
+| Stage 0 (TP 4), block backward | 505.7 ms | 424 ms (319 + 3 × 35) | +19% |
+| Stage 1 compute per microbatch (all ops) | 2,244 ms | 1,943 ms incl. TP collectives | +15% before collectives |
+| Attention kernel alone, TP 8 forward / backward | 45.8 / 144.3 ms | (inside the 64 / 168 ms layer) | fits |
+
+- His profile is close to the real runs: his overlap estimate for nodes3 is 32.61 s against
+  33.43 s measured (-2.4%). So the real system spends about what his profile says per layer, and
+  Phantora charges 20 to 35% more on every layer type and both stages.
+- The attention kernels fit inside his layer times. The excess is in the operations around the
+  kernels. Stage 1, per microbatch: `MatMul` 345 ms, GDN kernels 275, `Mul` 218, `cat` 94,
+  `contiguous` 60, `ConvDType` 58, `Add` 56, and the RMSNorm pieces (`square`, `mean`, `pow`,
+  `sum`, `MulScalar`, `DivScalar`) 150.
+- **Cause (from the code, not yet measured):** his recipe sets
+  `transformer_impl = "transformer_engine"` (`ult-trainer/Linus/qwen35_800m_text_recipe.py:108`),
+  so norms, norm+linear and linears are Transformer Engine modules (the weight mappings name
+  `linear_qkv.layer_norm_weight` and `in_proj.layer_norm_weight`, i.e. the norm is fused into
+  the projection). This harness builds the layers from Megatron's local spec with
+  `QwenRMSNorm` (`tests/qwen_hybrid_model.py`), which casts the BF16 activation to FP32 and
+  normalises with separate elementwise operations on a tensor twice the size. That is where the
+  `ConvDType`, `square`, `mean`, `pow`, `MulScalar`, `DivScalar` and a large share of the `Mul`
+  time come from: about 210 ms per microbatch directly, roughly 340 ms with the norm's share of
+  `Mul` (my estimate from call counts: 60 norms per microbatch on stage 1). The same kind of
+  difference as the loss, which `--te-ce` already covers.
+- So Phantora is simulating this harness's model, and that model is slower than his. The
+  blocking points looked better only because two errors cancelled: compute too high, and
+  blocking transfers cheaper than the real ones (measured blocking minus overlap is 3.8 s on
+  nodes3; the simulated link costs 2.5 s).
+- Not established: how much of the remaining gap (`MatMul`, `cat`, `contiguous`) is also
+  implementation, and whether the RunPod A100 database over-charges any of these keys. No real
+  A100 run of this harness exists to compare with.
+- Full list of harness differences (model layers and training loop), with what needs the A100
+  again: `docs/harness_vs_ult_trainer_audit.md`.
+- Next step: use Transformer Engine's norm (and norm-fused linear) in the harness, as was done
+  for the loss, profile those kernels, and rerun. Needs one more A100 profiling session for the
+  new keys.
+
+About the measured overlap rows: `gpu-ip/final_exps/real_hardware_results/node_sweep_sailor_heuristic.csv`
+has separate columns "Sys-nonoverlapped measured" (37.218, 30.68, 27.962) and "Sys measured"
+(33.43, 27.6652, 24.08), so his sheet does treat them as overlapped runs of the same plans; the
+launch scripts in the copies here still show overlap off. To confirm with him.
+
+## Training loop aligned with ult-trainer (`--ult-loop`, 2026-12-06, late)
+
+`run.sh --ult-loop` (commit `26343a7`, default off) applies the training-loop items of
+`docs/harness_vs_ult_trainer_audit.md`: replicated Adam with an FP32 gradient all-reduce and no
+parameter all-gather, DP reduce overlapped on the first pipeline stage only, one on-device batch
+reused, ranks start each step together, no GDN `out_norm` TP all-reduce, and the reported step
+time stops before the optimizer step (his convention). Runs `a100ult-*`, with
+`--lazy-nccl-init`, inter-node free, same plans and database
+(`gpu01:~/Phantora/a100/replays-20261207-ultloop`). Step = slowest rank, mean of iterations 2 to 4.
+
+| Plan | P2P | Measured s | Harness loop, lazy init | `--ult-loop`, lazy init | Missing keys (before -> with `--ult-loop`) |
+|---|---|---:|---:|---:|---:|
+| GPU-IP nodes3 (4×8, 8×16, DP 2) | blocking | 37.22 | 39.81 (+7.0%) | 40.00 (+7.5%) | 48 -> 104 |
+| GPU-IP nodes3 | overlap | 33.43 | 39.66 (+18.6%) | 39.64 (+18.6%) | 48 -> 104 |
+| GPU-IP nodes5 (4×5, 8×12, 8×7, DP 2) | blocking | 27.96 | 24.74 (-11.5%) | 24.85 (-11.1%) | 62 -> 110 |
+| GPU-IP nodes5 | overlap | 24.08 | 24.60 (+2.1%) | 24.62 (+2.2%) | 62 -> 110 |
+
+- The loop alignment changes the step by 0.02 to 0.19 s. The training loop is not where the
+  remaining error is; that is the layers (section above).
+- The 48 to 56 new missing keys are the FP32 gradient accumulation (`Add_` of a BF16 gradient
+  into an FP32 buffer, `ConvDType` of weights, per weight shape) and are charged zero here, so
+  these numbers are slightly low. They are on the list for the next A100 session
+  (`replay/perfdb.missing/compute.csv` in each run).
+- The slowest rank is on the first stage (it finishes its cooldown backward last). The last
+  stage's own before-optimizer time is about 1.0 s (nodes3) and 1.5 s (nodes5) shorter. Which
+  rank his sheet reports is not known.
+- Not included: his NaN/Inf checks (they read tensor values on the host, which simulated
+  tensors do not have), and running Megatron's scripted helper functions eagerly.
+
+## Layers aligned with ult-trainer: lower bounds (2026-12-07)
+
+Commit `74a9ef4`: the norms are Transformer Engine's RMSNorm kernel and the GDN forward is
+Megatron 0.19's (FLA Triton convolution, one `l2norm` over q and k). This is now the harness's
+only model; there is no flag. Runs `a100lay-*` with `--te-ce --lazy-nccl-init --ult-loop`
+(`gpu01:~/Phantora/a100/replays-20261207-layers`).
+
+**These are lower bounds, not predictions.** The new kernels (Transformer Engine norm, FLA
+convolution, the joint `l2norm` shape: 12 to 18 fused keys per plan) and 84 to 140 compute keys
+are not in the A100 database and are charged zero. The previous column is an upper bound in the
+same sense (old layers, everything timed). Step = slowest rank, mean of iterations 2 to 4,
+before the optimizer step.
+
+| Plan | P2P | Measured s | Old layers, inter-node free | New layers, inter-node free (lower bound) | New layers, 8 × 1.97 GB/s link (lower bound) |
+|---|---|---:|---:|---:|---:|
+| GPU-IP nodes3 (4×8, 8×16, DP 2) | blocking | 37.22 | 40.00 | 30.26 (-18.7%) | 35.87 (-3.6%) |
+| GPU-IP nodes4 (4×5, 4×8, 8×11, DP 2) | blocking | 30.68 | 32.10 * | 24.77 (-19.3%) | 27.36 (-10.8%) |
+| GPU-IP nodes5 (4×5, 8×12, 8×7, DP 2) | blocking | 27.96 | 24.85 | 19.37 (-30.7%) | 24.09 (-13.8%) |
+| Sailor nodes3 (8×8, 8×9, 8×7, DP 1) | blocking (assumed) | 47.36 | 46.70 * | 36.77 (-22.4%) | 40.98 (-13.5%) |
+| Sailor nodes4 (8×12, 8×12, DP 2) | blocking (assumed) | 30.86 | 32.30 * | 24.60 (-20.3%) | 26.78 (-13.2%) |
+| GPU-IP nodes3 | overlap | 33.43 | 39.64 | 29.90 (-10.6%) | 30.26 (-9.5%) |
+| GPU-IP nodes4 (8×12, 8×12, DP 2) | overlap | 27.66 | 32.18 * | 24.47 (-11.5%) | 24.89 (-10.0%) |
+| GPU-IP nodes5 | overlap | 24.08 | 24.62 | 19.20 (-20.3%) | 21.20 (-12.0%) |
+
+\* harness loop (optimizer step included), lazy init; the others in that column are `--ult-loop`.
+
+- Every lower bound is below its measurement, and on nodes3 and nodes4 the measurement lies
+  between the two columns (for example nodes3 overlap: 29.90 < 33.43 < 39.64). The old layers
+  cost 7 to 10 s per step more than the new ones with the new kernels free.
+- nodes5 is different: the old layers were already at or below the measurement (24.62 vs 24.08
+  overlap, 24.85 vs 27.96 blocking), so with timed kernels the new layers will most likely land
+  below it. Something else is under-charged on that plan; not looked into.
+- What decides the final numbers is the A100 timing of the missing kernels. Key lists:
+  `replay/perfdb.missing/{gdn.missing.csv,compute.csv}` in each `a100lay-*` run.
+
+Transformer Engine for real runs and profiling: finished later on 2026-12-07 (next section).
+Between `67a7f15` and `d1e6a6e` real runs and the profile stage did not work. The last commit
+with the old layers is `26343a7`.
+
+## New layers, real vs simulated on gpu01 (2026-12-07)
+
+Run `20261207-005346-telay-24-tp2-d1e6a6e6` (commit `d1e6a6e`), stages discovery, profile,
+replay, real. Qwen3.5-0.8B, preset `0.8b` (24 layers), MTP 1, flash attention, Transformer Engine
+cross-entropy, context 8,192, micro-batch 1, 8 microbatches, TP 2 × DP 1 × PP 1, harness loop
+(optimizer step included), eager NCCL init, gpu01 (2 RTX PRO 6000 Blackwell Max-Q). Base
+database `20261130-160020-tesim-24-te-5bb9e598/db`; the profile stage added the 14 new fused
+keys (Transformer Engine norm, FLA convolution, joint `l2norm`) and 10 of 24 new compute keys
+(the other 14 timed non-positive, as before, and are charged zero).
+
+| Layers | Real ms | Phantora ms | Phantora vs real | Source |
+|---|---:|---:|---:|---|
+| Old (FP32 elementwise norms, 0.16 GDN forward) | 2,148.090 | 1,890.8 | -12.0% | `20261130-160020-tesim-24-te-5bb9e598` |
+| New (Transformer Engine norms, 0.19 GDN forward) | 1,822.151 | 1,672.555 | -8.2% | this run |
+
+- The real model is 15.2% faster with the new layers (2,148 -> 1,822 ms): the layer difference
+  was real, not a simulator artefact. Peak memory 25,820 MiB per GPU (was 28,794).
+- Before profiling, discovery gave 1,593.2 ms with the new kernels charged zero; with them
+  timed, 1,672.6 ms. So on this configuration the new kernels are 79 ms of the step.
+- Zhuocong's predictor gives 1,940.3 ms for this configuration (profile from this GPU, his
+  Transformer Engine model): now 6.5% above our real run, where it was 9.7% below the old one.
+  Not looked into.
+- First real execution of: the Transformer Engine norm inside the model, the GDN forward
+  backport with the real FLA convolution, and the profiler for the three new kernel kinds.
+- Transformer Engine setup: `tests/docker/megatron/gpu01/setup_te.sh` (2.9.0 from PyPI, its
+  extension compiled against the patched torch, cuDNN 9.10.2.21, ONNX packages for its import),
+  installed in `gpu01:~/Phantora/env/te-deps` (1.7 GB), bound at `/qh-te`. The norm backward is
+  profiled as forward plus backward minus forward, because Transformer Engine frees its backward
+  state after one pass.
+
+## Plans with an estimate only
+
+Phantora with the 8 × 1.97 GB/s node link; percentage relative to the planner's estimate.
+
+| Plan | GPUs | Layout | DP | P2P | Planner estimate s | Phantora s |
+|---|---:|---|---:|---|---:|---:|
+| GPU-IP nodes2 | 16 | 4×5, 4×8, 8×11 | 1 | blocking | 54.63 | 66.76 (+22.2%) |
+| GPU-IP nodes6 | 48 | 4×8, 8×16 | 4 | blocking | 17.90 | 22.47 (+25.5%) |
+| GPU-IP nodes8 | 64 | 8×12, 8×12 | 4 | blocking | 15.09 | 18.09 (+19.9%) |
+| GPU-IP nodes10 | 80 | 4×5, 8×12, 8×7 | 4 | blocking | 12.73 | 16.19 (+27.1%) |
+| Sailor nodes2 | 16 | 8×12, 8×12 | 1 | blocking (assumed) | 56.05 | 67.15 (+19.8%) |
+| GPU-IP nodes2 | 16 | 4×5, 4×8, 8×11 | 1 | overlap | 51.32 | 67.01 (+30.6%) |
+| GPU-IP nodes6 | 48 | 4×8, 8×16 | 4 | overlap | 17.15 | 21.14 (+23.2%) |
+
+On the measured blocking plans the planners' estimates are 7 to 17% below the measurement, so a
+Phantora value 20 to 27% above an estimate is not by itself evidence of the same error.
+
+## Context 32,768, one node (no reference exists for A100)
+
+Same model, 8 microbatches, PP 1 or 2, DP 1. A100: this database, one node, intra-node rate
+244.45 GB/s. Blackwell: `a100/dryruns/20261205-211532-fullkeys2-gpu01-blackwell/db` with gpu01's
+netconfig (271.9 Gbit/s). Step in seconds.
+
+| TP | PP | GPUs | A100 | Blackwell |
+|---:|---:|---:|---:|---:|
+| 1 | 1 | 1 | 19.02 | 18.14 |
+| 2 | 1 | 2 | 10.69 | 11.06 |
+| 4 | 1 | 4 | 6.64 | 8.51 |
+| 8 | 1 | 8 | 4.64 | 7.18 |
+| 1 | 2 | 2 | 12.82 | 12.58 |
+| 2 | 2 | 4 | 7.12 | 7.47 |
+| 4 | 2 | 8 | 4.34 | 5.53 |
+
+The two differ by 5% at TP 1; the gap at higher TP is the network rate, not the GPU.
+
+## Failures (kept in the CSV)
+
+- `a100net-n6/n8/n10` and the three `a100-k32-*-pp2` runs at `709082f`: the simulator aborted
+  ("NCCL operation before registering its rank"). Fixed in `b82e2e2` (ranks identify themselves
+  before their first NCCL call); the reruns complete.
+- `a100net-n20/n30/n40` (160, 192, 256 ranks): PyTorch "Too many CUDA devices, DeviceIndex
+  overflow". All ranks run in one process tree that reports as many GPUs as ranks; the limit is
+  127. Not fixed.
+- Plans with DP 3 (microbatches 11, 11, 10) were not run: the launcher takes equal splits only.
+- `a100r-n8` and larger at `ba3fc46` exited on the build lock (started while `709082f` was
+  building); not rerun, the networked runs replace them.
+
+## Open
+
+- What his inter-node rates measure (per transfer or per boundary), and with it the right
+  inter-node model.
+- Why the measured overlap gain (10 to 14%) exceeds all simulated transfer time on nodes3 and nodes4,
+  and which runs of his produced the overlap measurements (section above).
+- Non-attention compute (GDN layers, MLPs) is about 2.5 times his profile in the last stage of
+  nodes3; attention matches (TP 8: 46 ms forward and 144 ms backward for the kernel, 64 and 168 ms
+  for his whole layer). Explained 2026-12-06/07: the harness model was not his model; layers
+  aligned in `d1e6a6e`. A100 timings of the new kernels are still missing.
+- nodes5 is at or below the measurement even with the old layers; what is under-charged there.
+- His predictor is 6.5% above our real gpu01 run with the new layers (1,940.3 vs 1,822.2 ms).
+- Ordered next steps: `docs/harness_vs_ult_trainer_audit.md`, "Where this stands and what is next".
+- With the shared-link network the four iterations differ (52.3 to 55.8 s for nodes3); with one
+  host they repeat to the millisecond.
