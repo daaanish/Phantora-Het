@@ -342,6 +342,7 @@ def main(
     trace_dir=None,
     stage_tp=None,
     overlap_p2p=False,
+    lazy_nccl_init=False,
     fused_cross_entropy=False,
     te_cross_entropy=False,
 ):
@@ -365,8 +366,12 @@ def main(
     if hybrid_config is not None and os.environ.get("PHANTORA_COVERAGE") == "1":
         from qwen_hybrid_control import identify
         identify(rank, world_size)   # before any NCCL call: the server may need this rank's node
+    # device_id puts ProcessGroupNCCL in eager-init mode, where every unbatched send/recv on a
+    # group shares that group's communicator and stream and so runs one after another. Without
+    # it (Megatron's and Megatron-Bridge's own initialisation) each pair of ranks gets its own
+    # two-rank communicator and stream. See docs/overlap_p2p.md.
     torch.distributed.init_process_group(
-        world_size=world_size, rank=rank, device_id=device
+        world_size=world_size, rank=rank, **({} if lazy_nccl_init else {"device_id": device})
     )
     topology = None
     if stage_tp is not None:
@@ -720,6 +725,10 @@ if __name__ == "__main__":
         help="Use Transformer Engine's fused cross-entropy (vendored source, Triton). Simulated as one fused event per direction.")
     parser.add_argument("--fused_cross_entropy", action="store_true",
         help="Use Megatron's native fused cross-entropy (cross_entropy_loss_fusion=True) instead of the unfused default.")
+    parser.add_argument("--lazy_nccl_init", action="store_true",
+        help="Initialise torch.distributed without device_id (lazy NCCL communicators, as Megatron "
+             "does): unbatched pipeline P2P then uses one communicator and stream per pair of ranks "
+             "instead of sharing the world communicator's single stream.")
     parser.add_argument("--overlap_p2p", action="store_true",
         help="Overlap pipeline P2P with backward compute in the 1F1B schedule (overlap_p2p_comm=True, "
              "batch_p2p_comm=False; tests/p2p_overlap.py). Needs PP > 1 and no virtual pipeline.")
@@ -844,6 +853,7 @@ if __name__ == "__main__":
         trace_dir=args.trace_dir,
         stage_tp=args.stage_tensor_parallel_sizes,
         overlap_p2p=args.overlap_p2p,
+        lazy_nccl_init=args.lazy_nccl_init,
         fused_cross_entropy=args.fused_cross_entropy,
         te_cross_entropy=args.te_cross_entropy,
     )
