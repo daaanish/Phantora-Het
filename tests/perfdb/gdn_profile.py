@@ -77,6 +77,22 @@ def te_rmsnorm_kernel(x, weight, eps, zero_centered_gamma):
     return call
 
 
+def load_te_cross_entropy():
+    """Transformer Engine's fused cross-entropy from the vendored source (tests/third_party/
+    te_cross_entropy, version 2.9.0), without leaving a `transformer_engine` package importable.
+    Timed on one GPU with no process group; the TP all-gather of per-row statistics is
+    simulated separately."""
+    vendored = str(Path(__file__).resolve().parents[1] / "third_party" / "te_cross_entropy")
+    sys.path.insert(0, vendored)
+    try:
+        from transformer_engine.pytorch.cross_entropy import parallel_cross_entropy
+    finally:
+        sys.path.remove(vendored)
+        for name in [n for n in sys.modules if n == "transformer_engine" or n.startswith("transformer_engine.")]:
+            del sys.modules[name]
+    return parallel_cross_entropy
+
+
 def allocate_strided(info, name, torch_api=None, device="cuda"):
     if torch_api is None:
         import torch as torch_api
