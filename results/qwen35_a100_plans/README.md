@@ -480,6 +480,29 @@ The two differ by 5% at TP 1; the gap at higher TP is the network rate, not the 
 - `a100net-n20/n30/n40` (160, 192, 256 ranks): PyTorch "Too many CUDA devices, DeviceIndex
   overflow". All ranks run in one process tree that reports as many GPUs as ranks; the limit is
   127. Not fixed.
+  **Fixed 2026-12-09 in `558ffca`.** Cause: `gpu01/simulate.py` set `PHANTORA_NGPU` to the world
+  size, so every rank process reported that many CUDA devices, and PyTorch keeps a device index
+  in a signed 8-bit integer (assert at `c10/cuda/CUDAFunctions.cpp:112` in the old
+  `worker.log`). Each rank process now sees one device and selects `cuda:0`; the simulator
+  tells ranks apart by process (hostname, pid), not by device index. 127 itself was never
+  measured: the largest run before the fix had 80 ranks, the smallest failure 160.
+  Runs at `558ffca` (0.8B, MTP 1, context 131,072, lazy NCCL init, ult loop, TE cross-entropy,
+  database `20261207b`, replay stage, rows `a100one-*`):
+
+  | Run | Ranks | TP per stage / PP / DP | Cluster file | Step s | Ranks reporting | Wall |
+  |---|---:|---|---|---:|---:|---|
+  | `a100one-b-n10-pairs` | 80 | 4,8,8 / 3 / 4 | `a100-b-n10-pairs` | 13.915 | 80 | 8 min 9 s |
+  | `a100one-b-n10-pairs-repeat` | 80 | 4,8,8 / 3 / 4 | `a100-b-n10-pairs` | 13.816 | 80 | 8 min 7 s |
+  | `a100one-n20-4x5-8x12-8x7-dp8` | 160 | 4,8,8 / 3 / 8 | `a100-n20` (3.36 GB/s) | 15.591 | 160 | 14 min 22 s |
+  | `a100one-n30-4x8-8x16-dp16` | 192 | 4,8 / 2 / 16 | `a100-n30` (3.36 GB/s) | 9.718 | 192 | 15 min 33 s |
+  | `a100one-n40-8x12-8x12-dp16` | 256 | 8,8 / 2 / 16 | `a100-n40` (3.36 GB/s) | 7.271 | 256 | 20 min 51 s |
+
+  The 80-rank rows repeat `a100new-b-n10-pairs` (`702b5acb`, 13.954 s), whose only code
+  difference is this fix. The three values span 13.816 to 13.954 s (1.0%), and the two runs of
+  the same commit differ by 0.7%, more than old against new (0.3%). So the fix shows no effect
+  beyond run-to-run variation, and that variation is about 0.1 s at 80 ranks with 42 missing
+  compute keys; its source was not investigated. The 256-rank run is close to the simulation
+  timeout (`simulate.py --timeout-s`, 1,500 s).
 - Plans with DP 3 (microbatches 11, 11, 10) were not run: the launcher takes equal splits only.
 - `a100r-n8` and larger at `ba3fc46` exited on the build lock (started while `709082f` was
   building); not rerun, the networked runs replace them.

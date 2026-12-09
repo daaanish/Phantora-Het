@@ -55,7 +55,7 @@ micro-batch 1, `--te-ce --lazy-nccl-init --ult-loop`.
 | Database | `gpu01:~/Phantora/a100/db-a100-sxm4-80gb-20261207b` = first database + this run's rows: 4,474 compute, 84 memcpy, 353 fused; provenance records of old and new fused rows are identical. The first database is unchanged |
 | Replays | 24 runs `a100new-*` (`~/Phantora/a100/replays-20261207-newdb`), all exit 0, no fused key missing. `results/qwen35_a100_plans/README.md` |
 | Harness loop (no `--ult-loop`) | Checked with 25 discoveries (`a100k2h-*`, `keygrid-20261207-harnessloop{,2}`): the 9 grid configurations need no key beyond the list; plan points with DP > 1 need more (list in `~/Phantora/a100/keys-20261207b`, 16 plan points). Not profiled: Danish decided on 2026-12-07 that `--ult-loop` is always on |
-| Not covered | micro-batch sizes other than 1; the unfused loss with the new layers; DP 3 plans and plans above 127 ranks (cannot be discovered); the 3 `te_cross_entropy` keys (context 65,536 TP 1; 131,072 TP 1 and 2) |
+| Not covered | micro-batch sizes other than 1; the unfused loss with the new layers; DP 3 plans and plans above 127 ranks (cannot be discovered; the 127-rank limit was lifted on 2026-12-09 in `558ffca`, their keys are still not profiled); the 3 `te_cross_entropy` keys (context 65,536 TP 1; 131,072 TP 1 and 2) |
 
 Dry-run command (bundle bound at the pod path; move `runs/` out of the bundle afterwards):
 
