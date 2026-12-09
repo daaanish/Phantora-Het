@@ -1,0 +1,36 @@
+{
+ "name": "a100-b-n2-pairs",
+ "plan_file": "nodes2.json",
+ "source": "intra-node rate from Zhuocong via Danish 2026-12-06; inter-node: SENSITIVITY: node link = 8 x 1.96866 GB/s (his Hyperstack TP8->TP8 inter-node entry read as a per-transfer rate, 8 transfers at once)",
+ "intra_node_gb_s": 244.45,
+ "inter_node_gb_s": 15.74928,
+ "intra_node_gbit_s": 2099.809511,
+ "inter_node_gbit_s": 135.285285,
+ "unit_note": "GB/s read as GiB/s (x 8 x 1.073741824 = Gbit/s); link latency not modelled",
+ "nodes": [
+  "A100-0",
+  "A100-1"
+ ],
+ "gpus_used_per_node": [
+  8,
+  8
+ ],
+ "rank_nodes": [
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1
+ ]
+}
