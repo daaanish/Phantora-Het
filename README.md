@@ -6,6 +6,19 @@ Phantora is a *hybrid* GPU cluster simulator for ML system performance estimatio
 
 Phantora was accepted at **NSDI 2026** 🎉 — see the [paper](https://danyangzhuo.com/papers/NSDI26-Phantora.pdf) for design details.
 
+## This fork: Qwen3.5 hybrid (GDN + full attention) simulation
+
+This branch (`qwen-hybrid-layout`) extends Phantora to Qwen3.5-0.8B text-decoder training on
+Megatron Core 0.16: Gated DeltaNet layers, gated full attention with flash SDPA, and the MTP
+layer, with TP, DP and PP. The rest of this README is upstream Phantora's and is unchanged.
+
+- Plan, status, evidence and decision log: [`QWEN_HYBRID_TRACKER.md`](QWEN_HYBRID_TRACKER.md)
+- Running experiments on gpu01: [`tests/docker/megatron/gpu01/README.md`](tests/docker/megatron/gpu01/README.md)
+- Migration record and Docker runbook: [`tests/docker/megatron/HYBRID.md`](tests/docker/megatron/HYBRID.md)
+- Fused GDN profiling: [`tests/perfdb/GDN.md`](tests/perfdb/GDN.md)
+- Results, real vs Phantora: [`results/`](results/), including
+  [`phantora_assumptions_vs_reality.md`](results/phantora_assumptions_vs_reality.md)
+
 ## How it works
 
 You add a few lines to your training script to enable the Phantora tracer, then run it on a single GPU. A stub `libcuda.so` and `libnccl.so` intercept every GPU and collective call and forward them over a Unix socket to a Rust simulator (`phantora_server`), which:

@@ -6,6 +6,22 @@ own estimates. Every run of the day, including failed and superseded ones, is in
 [`runs.csv`](runs.csv) (run directory under `gpu01:~/Phantora/runs/`, commit, layout, database,
 cluster file, rates, step time, ranks reporting, missing keys, exit code).
 
+## Which rows are current (added 2026-12-09)
+
+This file is a log in the order things were found, so earlier sections hold numbers that later
+sections replace. `runs.csv` has two columns that say where each row stands:
+
+| `status` | Rows | Meaning |
+|---|---:|---|
+| `current` | 16 | The current standard: context 131,072, 8 x 1.97 GB/s node link (per-transfer rate), second A100 database (`db-a100-sxm4-80gb-20261207b`), `--te-ce --lazy-nccl-init --ult-loop`, step time before the optimizer step. These are the `a100new-*-pairs` runs |
+| `current-lower-bound` | 8 | Same settings with inter-node transfers as fast as intra-node (`a100new-*-fast`). A lower bound, not a prediction |
+| `old-settings` | 92 | Differs from the standard in at least one setting; `differs_from_current` lists which. Kept as recorded, not comparable with `current` rows |
+| `failed` | 9 | No step time |
+
+Counts are as of 2026-12-09 before that day's runs. The comparison tables that use only
+`current` rows are in "New layers with the new kernels timed on the A100". Cluster files and
+their three inter-node rates are listed in `tests/docker/megatron/a100/clusters/README.md`.
+
 ## Conditions
 
 - Model: Qwen3.5-0.8B, preset `0.8b` (24 decoder layers, 18 GDN + 6 gated full attention), MTP 1,
@@ -18,12 +34,16 @@ cluster file, rates, step time, ranks reporting, missing keys, exit code).
   non-positive ones in every run, plus optimizer and a few `ConvDType` / `Mul_` / `ZerosLike` keys in
   DP > 1 layouts (the key list was collected with every plan at DP 1). Counts per run in the CSV;
   effect not measured, expected well under 1% (one such optimizer key times 0.43 ms).
+  Update 2026-12-07: for the current database and the `a100new-*` runs the zero-charged keys are
+  all no-ops, see "Zero-charged compute keys are no-ops".
 - Simulated memory 4,000,000 MiB: nothing here says whether a plan fits in 80 GB.
 - Measured values and estimates: Zhuocong's sheet (pasted by Danish 2026-12-06) and
   `ult-trainer/Linus/gpu-ip/final_exps/` (`real_hardware_results/*.csv`, plan files with
   `metrics.estimated_makespan`). Hyperstack A100-SXM4-80GB, 8 GPUs per node, September 2026.
   Hand-entered tables, no raw logs; by his convention the optimizer step is excluded. Whether the
   Sailor measurements used blocking P2P is not stated; blocking is assumed.
+  **Confirmed 2026-12-07 (Danish): the Sailor measurements used blocking P2P.** "(assumed)" in
+  the tables below is kept as recorded at the time and no longer applies.
 - Node placement: each plan file's own `node_ids` (`a100/plan_cluster.py`).
 
 ## Network model (the main source of error found today)
@@ -44,6 +64,8 @@ predictions.
    intra-node rate ("inter-node free", a lower bound on network cost) or a node link of
    8 x 1.96866 GB/s (his TP 8 -> TP 8 entry read as a per-transfer rate with 8 transfers at once).
    Whether his rates are per transfer or per boundary is not confirmed with him.
+   **Answered 2026-12-07 (Danish): per transfer.** So the 8 x 1.97 GB/s node link is the current
+   model, "inter-node free" is only a lower bound, and setting 2 (3.36 GB/s) is superseded.
 
 GB/s is read as GiB/s (his predictor divides payloads by 1024^3). No link latency is modelled
 (his files hold 0.06 to 1.1 ms).
@@ -347,6 +369,74 @@ the planner's estimate (the earlier table below used the old layers and the harn
 | GPU-IP nodes6 | 48 | 4x8, 8x16 | 4 | overlap | 17.15 | 16.95 (-1.2%) |
 | GPU-IP nodes8 | 64 | 8x12, 8x12 | 4 | overlap | not recorded here | 13.83 |
 
+## Zero-charged compute keys are no-ops: closed (checked 2026-12-07)
+
+The compute keys that time non-positive on the GPU and are charged zero are not missing time.
+Checked on gpu01 from the key lists themselves:
+
+| What was checked | Keys | `ConvDType` | `Dropout` | Keys that are not no-ops |
+|---|---:|---:|---:|---:|
+| Union of `replay/perfdb.missing/compute.csv` over all 24 `a100new-*` runs (`702b5ac`) | 42 | 41 | 1 | 0 |
+| Keys wanted (`a100/keys-20261207/compute.csv`) but not stored by the second pod session (`a100/pod-runs/20261207-152855-a100-newlayers/db/compute.csv`) | 88 | 82 | 6 | 0 |
+
+- Every `ConvDType` key casts to the dtype the tensor already has (`bf16` to `BFloat16`, or
+  `f32` to `Float`), on weight shapes. PyTorch returns the same tensor: no kernel, no copy.
+- Every `Dropout` key has probability 0 (in the replays: one key, `[131072, 1, 1024]` BF16).
+  PyTorch returns the input unchanged.
+- So the profiler has nothing to time and reads noise around zero. Charging zero is the correct
+  value, and the step times in the section above are not low because of these keys.
+- Per run: 42 keys in 15 runs (plans with a TP 4 stage) and 26 keys in 9 runs.
+- Scope of the check: the key text (source dtype against target dtype, dropout probability),
+  not a separate GPU measurement. It covers the second session's 88 keys and every key the 24
+  `a100new-*` replays hit. The first session's non-positive keys ("the 22 known ones" under
+  Conditions) were not re-read; the old-layer runs that used them are superseded.
+- How to recheck after a new profile or a harness change: a zero-charged key matters only if it
+  is a `ConvDType` whose two dtypes differ, a `Dropout` with probability above 0, or any other
+  operation. Anything else in `perfdb.missing/compute.csv` is this same case.
+
+## Node-link share per plan, from the placement (2026-12-07)
+
+How many transfers share a node's link in each measured plan, and how the resulting rate per
+transfer compares with his `inter_node.json` rate for that TP pair. From the plan files'
+`node_ids` (the same placement `a100/plan_cluster.py` gives the simulator), the uneven-TP
+communicator (each receiving rank gets one full tensor, so transfers per replica = TP of the
+receiving stage) and the simulator's links (a node's outgoing and incoming links are separate,
+15.75 GB/s each, shared max-min between active flows). The two replicas run in lockstep, so
+where both use one node their transfers are counted together. **Counted from placement, not
+read from run events** (gpu01 was not reachable); whether a node's forward and backward
+transfers also overlap in time is not counted.
+
+| Plan (both P2P modes unless noted) | Boundary | Direction | Transfers on the busiest link | Share GB/s | His rate GB/s | Share vs his |
+|---|---|---|---:|---:|---:|---|
+| GPU-IP nodes3 (stage 0 of both replicas on one node) | TP 4 / TP 8 | forward | 16 | 0.984 | 2.352 | 58% slower |
+| | | backward | 8 | 1.969 | 2.624 | 25% slower |
+| GPU-IP nodes4, blocking plan | TP 4 / TP 4 | both | same node, no link | 244.45 | n/a | n/a |
+| | TP 4 / TP 8 | forward | 8 | 1.969 | 2.352 | 16% slower |
+| | | backward | 4 | 3.937 | 2.624 | 50% faster |
+| GPU-IP nodes5 (stage 0 of both replicas on one node) | TP 4 / TP 8 | forward | 16 | 0.984 | 2.352 | 58% slower |
+| | | backward | 8 | 1.969 | 2.624 | 25% slower |
+| | TP 8 / TP 8 | both | 8 | 1.969 | 1.969 | equal |
+| Sailor nodes3 | TP 8 / TP 8 (two boundaries) | both | 8 | 1.969 | 1.969 | equal |
+| Sailor nodes4 | TP 8 / TP 8 | both | 8 | 1.969 | 1.969 | equal |
+| GPU-IP nodes4, overlap plan | TP 8 / TP 8 | both | 8 | 1.969 | 1.969 | equal |
+
+Transfer time per microbatch at a boundary (forward plus backward, same tensor size; time is
+size over rate), node link relative to his rates: nodes3 x 1.89, nodes4 blocking x 0.95, nodes5
+x 1.39 (its two boundaries together), the three all-TP 8 plans x 1.00.
+
+- So against his rates the node-link column is exact for Sailor nodes3, Sailor nodes4 and
+  GPU-IP nodes4 overlap, slightly low for GPU-IP nodes4 blocking, and too high for GPU-IP
+  nodes3 and nodes5.
+- Rough size, **not a rerun**: scaling each run's link cost (node-link step minus inter-node-free
+  step) by those factors gives about 34.7 s for nodes3 blocking (-6.7%, was +0.4%), 31.6 s for
+  nodes3 overlap (-5.6%, was -5.1%), 28.7 s for nodes4 blocking (-6.6%, was -7.1%), 23.7 s for
+  nodes5 blocking (-15.2%, was -10.2%) and 21.5 s for nodes5 overlap (-10.5%, was -8.0%).
+  This assumes the link cost scales linearly with transfer time.
+- His file has no rate for 16 transfers at once. The real rate there may be below his 2.352
+  GB/s (his planner uses 2.352), so "too high" is against his table, not against the hardware.
+- nodes5 is already the furthest below the measurement, and this correction moves it further
+  down. Whatever is under-charged on nodes5 is not the network.
+
 ## Plans with an estimate only
 
 Phantora with the 8 × 1.97 GB/s node link; percentage relative to the planner's estimate.
@@ -398,6 +488,22 @@ The two differ by 5% at TP 1; the gap at higher TP is the network rate, not the 
 
 - What his inter-node rates measure (per transfer or per boundary), and with it the right
   inter-node model.
+  **Answered 2026-12-07 (Danish): the rates are per transfer.** So "inter-node free" is not a
+  candidate model, only a lower bound. Still open: the node link uses one rate (8 x 1.97 GB/s,
+  his TP 8 -> TP 8 entry) for every boundary and shares it between the transfers active at
+  once. That matches his file only for 8 transfers at a TP 8 -> TP 8 boundary. From the
+  uneven-TP communicator (`tests/uneven_tp.py`: each receiving rank gets one full tensor) and
+  his `inter_node.json`, per transfer and per replica:
+
+  | Boundary | Transfers at once | His rate GB/s | Node-link share GB/s | Node link vs his |
+  |---|---:|---:|---:|---|
+  | TP 8 -> TP 8 | 8 | 1.969 | 1.969 | equal |
+  | TP 4 -> TP 8 (forward) | 8 | 2.352 | 1.969 | 16% slower |
+  | TP 8 -> TP 4 (backward) | 4 | 2.624 | 3.937 | 50% faster |
+  | TP 4 -> TP 4 | 4 | 2.716 | 3.937 | 45% faster |
+
+  Shares are halved when two replicas' transfers use the same node link at once. Not yet
+  measured: how much step time each row is worth.
 - Why the measured overlap gain (10 to 14%) exceeds all simulated transfer time on nodes3 and nodes4,
   and which runs of his produced the overlap measurements (section above).
 - Non-attention compute (GDN layers, MLPs) is about 2.5 times his profile in the last stage of

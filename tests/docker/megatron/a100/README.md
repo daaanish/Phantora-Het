@@ -174,6 +174,11 @@ GPU's name in its manifest, runs `gpu01/profile_inside.sh` (the same profiling c
 gpu01 run) and `gpu01/merge.py`. Keys that fail or time non-positive are not added; they are
 counted in `profile/merge.json`. A key whose tensors do not fit in 80 GB fails that way.
 
+Non-positive keys are expected and are not a gap. All 88 of the second session (82 `ConvDType`,
+6 `Dropout`) are no-ops: casts to the dtype the tensor already has, and dropout with
+probability 0. Replays charge them zero, which is correct. Check and recheck rule:
+`results/qwen35_a100_plans/README.md`, "Zero-charged compute keys are no-ops".
+
 ## Recording results
 
 A100 numbers go next to the gpu01 ones as new rows or columns, never in place of them, with

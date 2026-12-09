@@ -1036,6 +1036,12 @@ and strict replay are still pending. Current position: "Status as of 2026-11-23"
   now below the measurements almost everywhere; the inter-node model decides the size of the
   error. Decision (Danish): `--ult-loop` is always on, harness-loop keys are not pursued.
   `results/qwen35_a100_plans/README.md`, `tests/docker/megatron/a100/README.md`.
+- 2026-12-07: Closed, not an open question: the compute keys charged zero in the A100 replays
+  (26 or 42 per `a100new-*` run) are all no-ops, so no time is missing. All 88 non-positive keys
+  of the second A100 session (82 `ConvDType`, 6 `Dropout`) and all 42 distinct keys hit by the 24
+  replays are casts to the tensor's own dtype or dropout with probability 0. Checked from the
+  key text, not by a separate GPU measurement. Details and the recheck rule:
+  `results/qwen35_a100_plans/README.md`, "Zero-charged compute keys are no-ops".
 
 ## Sources
 
