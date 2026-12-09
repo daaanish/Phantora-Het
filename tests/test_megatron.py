@@ -415,8 +415,10 @@ def main(
     if hybrid_config is not None:
         from qwen_hybrid_model import require_hybrid_kernels
         require_hybrid_kernels()
-    torch.cuda.set_device(local_rank)
-    device = torch.device("cuda", local_rank)
+    # A process may see fewer devices than its node has ranks (gpu01 path: one per process).
+    device_index = local_rank % torch.cuda.device_count()
+    torch.cuda.set_device(device_index)
+    device = torch.device("cuda", device_index)
     if hybrid_config is not None:
         from qwen_hybrid_runtime_check import check_runtime
         check_runtime()

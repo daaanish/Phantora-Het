@@ -166,7 +166,9 @@ def prepare(output, shared):
                PYTHONPATH="/qh-torch:/qh-causal:/qh-upgraded",
                PHANTORA_SOCKET_PREFIX="/qh-ipc/p", PHANTORA_GPU_NAME=GPU,
                PHANTORA_IGNORE_CPU_TIME="1", PHANTORA_USE_CUPTI="1")
-    runner_env = dict(PHANTORA_COVERAGE="1", PHANTORA_RUN_ID=run_id, PHANTORA_NGPU=str(WORLD),
+    # One visible GPU per rank process: PyTorch's device index is 8-bit, so a process that sees
+    # WORLD devices cannot start above 127 ranks. The simulator tells ranks apart by process.
+    runner_env = dict(PHANTORA_COVERAGE="1", PHANTORA_RUN_ID=run_id, PHANTORA_NGPU="1",
                       PHANTORA_VRAM_MIB=str(args.vram_mib), CUDA_DEVICE_MAX_CONNECTIONS="1")
     # Apptainer ranks and the server share the host PID namespace and the same socket directory.
     apptainer = ["apptainer", "exec", "--cleanenv", "--contain", "--no-mount", "home,cwd", "--pwd", "/qh-run"]
@@ -212,6 +214,7 @@ def prepare(output, shared):
     write_json(output / "workload.json", dict(
         workload=asdict(WORKLOAD), iterations=ITERATIONS, cpu_time_policy="ignored in replay",
         gpu=GPU, gpu_per_host=CLUSTER[2] if CLUSTER else [WORLD], host=HOST, vram_mib=args.vram_mib, dtype="bfloat16", device_visibility="none",
+        simulated_gpus_per_process=1,
         perf_db=str(args.perf_db), perf_db_manifest=(args.perf_db / "manifest.md").read_text(),
         network_policy=(f"cluster file {args.cluster.name}: ranks on {len(CLUSTER[2])} simulated nodes, one fixed "
                         "intra-node rate per flow, inter-node rate shared per node; no link latency") if CLUSTER
